@@ -1,0 +1,7 @@
+applications/data
+applications/data/
+images/
+figures/out/
+__pycache__/
+applications/*_report*.txt
+applications/*_summary.csv
