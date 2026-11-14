@@ -837,6 +837,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     from tmap import TMAP
+    from tmap.layout import LayoutConfig
 
     print(f"Loading metadata from {args.metadata}...", flush=True)
     meta = load_metadata(args.metadata)
@@ -879,6 +880,10 @@ def main() -> None:
         atlas = build_atlas(selected, spike_by_strain, wuhan_spike_aa, k=args.k)
         print(f"  atlas size: {len(atlas.names):,} (incl. reference)", flush=True)
 
+        # Crossing reduction off: on this tree it rotates a large subtree out
+        # of the map (issue #50). The tree itself does not depend on this.
+        layout_config = LayoutConfig()
+        layout_config.untangle = False
         model = TMAP(
             metric="jaccard",
             n_neighbors=args.n_neighbors,
@@ -886,6 +891,7 @@ def main() -> None:
             kc=80,
             seed=args.seed,
             minhash_seed=args.seed,
+            layout_config=layout_config,
         ).fit(atlas.kmers)
 
         depth = rooted_depth(model.tree_, root=0)
