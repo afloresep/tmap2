@@ -40,12 +40,17 @@ dependencies = [
     "usearch>=2.16,<3",
 ]
 
+[project.scripts]
+tmap = "tmap.cli:main"
+
 [project.optional-dependencies]
+parquet = ["pyarrow>=14"]
 notebook = ["jupyter-scatter>=0.22.2"]
 chemistry = ["rdkit>=2023.3"]
 singlecell = ["anndata>=0.10"]
 proteins = ["biopython>=1.80"]
 all = [
+    "pyarrow>=14",
     "jupyter-scatter>=0.22.2",
     "rdkit>=2023.3",
     "anndata>=0.10",

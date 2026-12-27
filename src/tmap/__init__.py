@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from tmap.estimator import TMAP
     from tmap.index.encoders.minhash import MinHash, WeightedMinHash
     from tmap.index.lsh_forest import LSHForest
+    from tmap.quick import from_embeddings, from_smiles, from_structures
     from tmap.utils.chemistry import (
         AVAILABLE_PROPERTIES,
         AVAILABLE_REACTION_PROPERTIES,
@@ -39,6 +40,8 @@ if TYPE_CHECKING:
         read_pdb,
         read_pdb_dir,
         read_protein_csv,
+        read_structure,
+        read_structure_dir,
         sequence_properties,
     )
     from tmap.utils.singlecell import (
@@ -64,6 +67,9 @@ __all__ = [
     "cell_metadata",
     "fingerprints_from_smiles",
     "from_anndata",
+    "from_smiles",
+    "from_embeddings",
+    "from_structures",
     "marker_scores",
     "molecular_properties",
     "obs_to_numeric",
@@ -77,12 +83,19 @@ __all__ = [
     "read_id_list",
     "read_pdb",
     "read_pdb_dir",
+    "read_structure",
+    "read_structure_dir",
     "read_protein_csv",
     "sample_obs_indices",
     "subset_anndata",
 ]
 
 _LAZY_IMPORTS: dict[str, str] = {
+    "read_structure": "tmap.utils.proteins",
+    "read_structure_dir": "tmap.utils.proteins",
+    "from_smiles": "tmap.quick",
+    "from_embeddings": "tmap.quick",
+    "from_structures": "tmap.quick",
     "TMAP": "tmap.estimator",
     "LSHForest": "tmap.index.lsh_forest",
     "MinHash": "tmap.index.encoders.minhash",

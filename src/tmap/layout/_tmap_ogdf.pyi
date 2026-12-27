@@ -2,6 +2,9 @@
 
 import enum
 
+import numpy as np
+from numpy.typing import NDArray
+
 class Placer(enum.Enum):
     """Initial placement strategy during uncoarsening."""
 
@@ -87,17 +90,20 @@ class LayoutConfig:
 class LayoutResult:
     """Layout computation result."""
 
-    x: list[float]
+    x: NDArray[np.float32]
     """X coordinates."""
 
-    y: list[float]
+    y: NDArray[np.float32]
     """Y coordinates."""
 
-    s: list[int]
+    s: NDArray[np.uint32]
     """Edge source indices."""
 
-    t: list[int]
+    t: NDArray[np.uint32]
     """Edge target indices."""
+
+    w: NDArray[np.float32]
+    """Original unnormalized edge weights."""
 
 def layout_from_edge_list(
     vertex_count: int,
@@ -106,4 +112,19 @@ def layout_from_edge_list(
     create_mst: bool = True,
 ) -> LayoutResult:
     """Compute 2D layout from edge list using OGDF."""
+    ...
+
+def layout_from_knn_arrays(
+    indices: NDArray[np.int32],
+    distances: NDArray[np.float32],
+    config: LayoutConfig = ...,
+    create_mst: bool = True,
+) -> tuple[
+    NDArray[np.float32],
+    NDArray[np.float32],
+    NDArray[np.uint32],
+    NDArray[np.uint32],
+    NDArray[np.float32],
+]:
+    """Compute 2D layout directly from contiguous k-NN arrays."""
     ...

@@ -327,11 +327,11 @@ def cell_metadata(
         col = obs[k]
         if hasattr(col, "cat"):
             # Categorical → string array
-            result[k] = col.astype(str).values
+            result[k] = col.astype(str).to_numpy(dtype=object)
         elif np.issubdtype(col.dtype, np.number):
             result[k] = col.values.astype(np.float64)
         else:
-            result[k] = col.astype(str).values
+            result[k] = col.astype(str).to_numpy(dtype=object)
 
     return result
 

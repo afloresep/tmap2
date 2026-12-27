@@ -9,7 +9,7 @@ Visualize a subset of metagenomic proteins as **two** TMAP trees over the
 
 Each point's pinned card shows an **ESMFold2-Fast** predicted 3D structure plus
 metadata: structural confidence (pLDDT / pTM), sequence properties, the
-dominant SAE feature (with a link to its public biohub feature page), and 
+dominant SAE feature (with a link to its public biohub feature page), and
 when sourced from MGnify an "annotated vs. unknown" flag (does the protein
 hit any InterPro/Pfam signature), mirroring the atlas's bright/dark coloring.
 
@@ -169,7 +169,9 @@ def _fetch_esmatlas(n: int, min_len: int, max_len: int) -> tuple[list[str], list
     return ids, seqs, {}
 
 
-def _fetch_mgnify(mgya: str, n: int, min_len: int, max_len: int) -> tuple[list[str], list[str], dict]:
+def _fetch_mgnify(
+    mgya: str, n: int, min_len: int, max_len: int
+) -> tuple[list[str], list[str], dict]:
     """Best-effort MGnify fetch: 'Predicted CDS' FASTA + 'InterPro matches'.
 
     Gives the authentic annotated-vs-unknown signal. The exact download labels
@@ -231,7 +233,9 @@ def _fetch_mgnify(mgya: str, n: int, min_len: int, max_len: int) -> tuple[list[s
                 import gzip as _gz
 
                 blob = _gz.decompress(blob)
-            hit_ids = {ln.split("\t", 1)[0] for ln in blob.decode("utf-8", "replace").splitlines() if ln}
+            hit_ids = {
+                ln.split("\t", 1)[0] for ln in blob.decode("utf-8", "replace").splitlines() if ln
+            }
             annotated = {pid: (pid in hit_ids) for pid in ids}
             print(f"  InterPro: {sum(annotated.values()):,}/{len(ids):,} proteins annotated.")
         except Exception as exc:  # pragma: no cover - network best-effort
@@ -240,7 +244,7 @@ def _fetch_mgnify(mgya: str, n: int, min_len: int, max_len: int) -> tuple[list[s
     return ids, seqs, {"annotated": annotated}
 
 
-def fetch_sequences(args) -> "object":
+def fetch_sequences(args) -> object:
     """Resolve sequences + optional metadata into proteins.parquet."""
     pd = _lazy_pandas()
     cache = CACHE_DIR / "proteins.parquet"
@@ -257,7 +261,9 @@ def fetch_sequences(args) -> "object":
         ids, seqs = read_fasta(args.fasta, max_seqs=args.n)
     elif args.source == "mgnify":
         if not args.mgya:
-            raise SystemExit("--source mgnify requires --mgya MGYA######## (an assembly analysis id)")
+            raise SystemExit(
+                "--source mgnify requires --mgya MGYA######## (an assembly analysis id)"
+            )
         ids, seqs, extra = _fetch_mgnify(args.mgya, args.n, args.min_len, args.max_len)
     else:  # esmatlas (default, verified, no-config)
         ids, seqs, extra = _fetch_esmatlas(args.n, args.min_len, args.max_len)
@@ -281,7 +287,9 @@ def fetch_sequences(args) -> "object":
     df = pd.DataFrame(rows)
     # Persist a FASTA too (handy for re-runs / external tools).
     fasta_path = CACHE_DIR / "seqs.fasta"
-    fasta_path.write_text("".join(f">{r.id}\n{r.sequence}\n" for r in df.itertuples()), encoding="utf-8")
+    fasta_path.write_text(
+        "".join(f">{r.id}\n{r.sequence}\n" for r in df.itertuples()), encoding="utf-8"
+    )
     df.to_parquet(cache)
     print(f"  {len(df):,} proteins -> {cache}")
     return df
@@ -377,7 +385,9 @@ def fold_structures(df, args) -> None:
 
     done: dict[str, dict] = {}
     if fold_path.exists() and not args.force:
-        done = {r.id: {"plddt": r.plddt, "ptm": r.ptm} for r in pd.read_parquet(fold_path).itertuples()}
+        done = {
+            r.id: {"plddt": r.plddt, "ptm": r.ptm} for r in pd.read_parquet(fold_path).itertuples()
+        }
 
     todo = [
         (r.id, r.sequence)
@@ -387,7 +397,9 @@ def fold_structures(df, args) -> None:
     if not todo:
         print(f"  All {len(df):,} structures already folded.")
         return
-    print(f"  Folding {len(todo):,} structures ({len(done):,} cached) with {args.esmfold_model} ...")
+    print(
+        f"  Folding {len(todo):,} structures ({len(done):,} cached) with {args.esmfold_model} ..."
+    )
 
     import torch  # noqa: F401  (ensures CUDA is initialised / clear error if absent)
     from esm.models.esmfold2 import ESMFold2InputBuilder, ProteinInput, StructurePredictionInput
@@ -401,7 +413,8 @@ def fold_structures(df, args) -> None:
         try:
             spi = StructurePredictionInput(sequences=[ProteinInput(id="A", sequence=seq)])
             result = builder.fold(
-                model, spi,
+                model,
+                spi,
                 num_loops=args.fold_loops,
                 num_sampling_steps=args.fold_steps,
                 num_diffusion_samples=1,
@@ -454,7 +467,7 @@ def _feature_labels(feature_ids: list[int]) -> dict[int, dict]:
     return {int(k): v for k, v in catalog.items()}
 
 
-def enrich(df, args) -> "object":
+def enrich(df, args) -> object:
     """Join structural confidence, sequence properties, and SAE labels."""
     pd = _lazy_pandas()
     meta_path = CACHE_DIR / "meta.parquet"
@@ -475,7 +488,9 @@ def enrich(df, args) -> "object":
     # Physicochemical sequence properties (BioPython-backed where available).
     from tmap.utils.proteins import sequence_properties
 
-    props = sequence_properties(meta["sequence"].tolist(), properties=["length", "molecular_weight", "gravy"])
+    props = sequence_properties(
+        meta["sequence"].tolist(), properties=["length", "molecular_weight", "gravy"]
+    )
     for name, arr in props.items():
         meta[name] = arr
 
@@ -507,6 +522,7 @@ def enrich(df, args) -> "object":
 
 # 5. Build the two TMAPs
 
+
 def build_maps(meta, args) -> tuple[TMAP, TMAP]:
     """Fit one TMAP from ESMC embeddings and one from SAE features."""
     n = len(meta)
@@ -514,7 +530,9 @@ def build_maps(meta, args) -> tuple[TMAP, TMAP]:
     sae = np.load(CACHE_DIR / "sae_feat.npy")[:n].astype(np.float32)
 
     def _fit(X: np.ndarray, name: str) -> TMAP:
-        print(f"  Fitting TMAP ({name}, metric='cosine', k={args.k}, n={n:,}, dim={X.shape[1]}) ...")
+        print(
+            f"  Fitting TMAP ({name}, metric='cosine', k={args.k}, n={n:,}, dim={X.shape[1]}) ..."
+        )
         t0 = time.time()
         model = TMAP(metric="cosine", n_neighbors=args.k, layout_iterations=1000, seed=42).fit(X)
         print(f"    done in {time.time() - t0:.1f}s")
@@ -536,10 +554,14 @@ def _make_viz(model: TMAP, meta, title: str, args):
     viz.add_color_layout("pLDDT", meta["plddt"].tolist(), color="viridis")
     viz.add_color_layout("pTM", meta["ptm"].tolist(), color="cividis")
     viz.add_color_layout("Length", meta["length"].tolist(), color="magma")
-    viz.add_color_layout("Characterization", meta["characterization"].tolist(), categorical=True, color="tab10")
-    viz.add_color_layout("SAE feature category", meta["feature_category"].tolist(), categorical=True, color="tab20")
+    viz.add_color_layout(
+        "Characterization", meta["characterization"].tolist(), categorical=True, color="tab10"
+    )
+    viz.add_color_layout(
+        "SAE feature category", meta["feature_category"].tolist(), categorical=True, color="tab20"
+    )
 
-    # Extra card / tooltip labels 
+    # Extra card / tooltip labels
     viz.add_label("Function", meta["feature_summary"].tolist())
     viz.add_label("Feature ID", [str(i) for i in meta["feature_idx"].tolist()])
     if "source" in meta:
@@ -571,9 +593,13 @@ def visualize(emb_model: TMAP, sae_model: TMAP, meta, args) -> Path:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     n = len(meta)
     print("  Writing map A (ESMC embeddings) ...")
-    _make_viz(emb_model, meta, f"ESM Atlas — ESMC embeddings ({n:,})", args).write_static(OUTPUT_DIR / "emb")
+    _make_viz(emb_model, meta, f"ESM Atlas — ESMC embeddings ({n:,})", args).write_static(
+        OUTPUT_DIR / "emb"
+    )
     print("  Writing map B (SAE features) ...")
-    _make_viz(sae_model, meta, f"ESM Atlas — SAE features ({n:,})", args).write_static(OUTPUT_DIR / "sae")
+    _make_viz(sae_model, meta, f"ESM Atlas — SAE features ({n:,})", args).write_static(
+        OUTPUT_DIR / "sae"
+    )
     print(f"  Done. Two interactive maps written under {OUTPUT_DIR}:")
     print("    emb/index.html  (raw ESMC embeddings)")
     print("    sae/index.html  (16,384-d SAE features)")
@@ -589,14 +615,20 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="ESM Atlas → TMAP demo (ESMC vs SAE).")
     p.add_argument("--n", type=int, default=8000, help="Number of proteins.")
     p.add_argument("--source", choices=["esmatlas", "mgnify"], default="esmatlas")
-    p.add_argument("--fasta", type=Path, default=None, help="Use a local FASTA instead of fetching.")
-    p.add_argument("--mgya", type=str, default=None, help="MGnify assembly analysis id (for --source mgnify).")
+    p.add_argument(
+        "--fasta", type=Path, default=None, help="Use a local FASTA instead of fetching."
+    )
+    p.add_argument(
+        "--mgya", type=str, default=None, help="MGnify assembly analysis id (for --source mgnify)."
+    )
     p.add_argument("--min-len", type=int, default=50)
     p.add_argument("--max-len", type=int, default=400)
     p.add_argument("--k", type=int, default=20, help="TMAP n_neighbors.")
     p.add_argument("--esmc-model", default=DEFAULT_ESMC_MODEL)
     p.add_argument("--sae-model", default=DEFAULT_SAE_MODEL)
-    p.add_argument("--sae-layer", type=int, default=30, help="SAE layer index (e.g. 60 for the 6B model).")
+    p.add_argument(
+        "--sae-layer", type=int, default=30, help="SAE layer index (e.g. 60 for the 6B model)."
+    )
     p.add_argument("--esmfold-model", default=DEFAULT_ESMFOLD_MODEL)
     p.add_argument("--fold-loops", type=int, default=3)
     p.add_argument("--fold-steps", type=int, default=50)
@@ -658,7 +690,9 @@ def main() -> None:
                 os.chdir(out_dir)
                 print(f"Serving {out_dir} at http://127.0.0.1:{args.port}  (Ctrl-C to stop)")
                 print(f"  open  http://127.0.0.1:{args.port}/emb/index.html  or  /sae/index.html")
-                with socketserver.TCPServer(("", args.port), http.server.SimpleHTTPRequestHandler) as httpd:
+                with socketserver.TCPServer(
+                    ("", args.port), http.server.SimpleHTTPRequestHandler
+                ) as httpd:
                     httpd.serve_forever()
 
 

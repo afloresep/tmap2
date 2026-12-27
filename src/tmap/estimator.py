@@ -17,7 +17,7 @@ from tmap.index.types import KNNGraph
 from tmap.index.usearch_index import USearchIndex
 from tmap.layout._ogdf import (
     LayoutConfig,
-    layout_from_knn_graph,
+    _layout_from_knn_graph_with_weights,
     require_ogdf,
 )
 
@@ -319,8 +319,10 @@ class TMAP:
 
         require_ogdf()
         config = self._make_layout_config()
-        x, y, s, t = layout_from_knn_graph(connected, config=config, create_mst=True)
-        self._tree = _tree_from_ogdf_edges(connected, s, t)
+        x, y, s, t, w = _layout_from_knn_graph_with_weights(
+            connected, config=config, create_mst=True
+        )
+        self._tree = _tree_from_ogdf_edges(connected, s, t, weights=w)
 
         self._embedding = np.column_stack([x, y]).astype(np.float32, copy=False)
         return self

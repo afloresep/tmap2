@@ -44,14 +44,17 @@ pip install tmap2
 
 Wheels are published for Linux x86_64, macOS arm64 (Apple Silicon), and Windows x86_64 on Python 3.11 to 3.13. Other platforms build the OGDF layout extension from source and need CMake and a C++17 compiler.
 
-The chemistry helpers (`fingerprints_from_smiles`, `molecular_properties`, `murcko_scaffolds`, `reaction_properties`) run on several worker processes. Python starts those workers by re-importing your script, so scripts that call the helpers need the usual `if __name__ == "__main__":` guard on every platform. Notebooks don't need it.
+Chemistry helpers run in the current process below 1,000 inputs by default.
+For larger batches and parallel protein property calculations, guard script
+entry points with `if __name__ == "__main__":` or set `n_workers=1`.
 
 Optional extras:
 
 ```bash
 pip install "tmap2[chemistry]"   # RDKit: fingerprints, molecular properties, scaffolds
 pip install "tmap2[notebook]"    # jupyter-scatter: viz.show() and model.plot() in Jupyter
-pip install "tmap2[proteins]"    # Biopython: ProtParam properties, PDB parsing
+pip install "tmap2[proteins]"    # Biopython: ProtParam properties, PDB/mmCIF parsing
+pip install "tmap2[parquet]"     # PyArrow for Parquet embeddings
 pip install "tmap2[singlecell]"  # anndata: from_anndata and the other single-cell helpers
 pip install "tmap2[all]"         # everything above
 ```
@@ -59,6 +62,34 @@ pip install "tmap2[all]"         # everything above
 > **Note:** You install `tmap2` and import `tmap`.
 
 ## Quick Start 
+
+### Build a map in one call
+
+```python
+import tmap
+
+model, viz = tmap.from_smiles(["CCO", "CCN", "CCC"], properties=["mw", "logp"])
+tmap.from_embeddings("vectors.npy", output="vectors.html")
+tmap.from_structures("structures/", alignment="hits.m8", output="proteins.html")
+```
+
+Each helper returns the model and visualization, or the written path with
+`output=`. SMILES input can also be a DataFrame or CSV. Invalid rows are
+removed together with their metadata. The default is Morgan fingerprints
+with Jaccard distance. Dense vectors use cosine distance.
+
+```bash
+tmap build data.csv --smiles smiles --color MW,LogP -o map.html
+tmap build vectors.parquet -o vectors.html
+tmap build structures/ --embeddings vectors.npy -o proteins.html
+```
+
+CSV colors use existing columns first, then matching molecular descriptors.
+Parquet accepts numeric columns or a single column of vectors. For PDB and
+mmCIF directories, supply one vector per file in sorted filename order or
+use `--alignment hits.m8` with IDs matching structure IDs or filename stems.
+Keep the generated `structures/` directory next to the HTML when sharing
+maps with sidecar files. Mixed directories embed structures as mmCIF.
 
 ### Binary Data (e.g. Chemical Fingerprints)
 

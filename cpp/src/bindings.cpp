@@ -1,9 +1,36 @@
+#include <cstring>
+#include <stdexcept>
+
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
 #include "layout.hpp"
 
 namespace py = pybind11;
+
+namespace {
+
+template <typename T>
+py::array_t<T> vec_to_numpy(const std::vector<T>& v) {
+    py::array_t<T> arr(static_cast<py::ssize_t>(v.size()));
+    if (!v.empty()) {
+        std::memcpy(arr.mutable_data(), v.data(), v.size() * sizeof(T));
+    }
+    return arr;
+}
+
+py::tuple result_to_tuple(const tmap::LayoutResult& r) {
+    return py::make_tuple(
+        vec_to_numpy(r.x),
+        vec_to_numpy(r.y),
+        vec_to_numpy(r.s),
+        vec_to_numpy(r.t),
+        vec_to_numpy(r.w)
+    );
+}
+
+}  // namespace
 
 PYBIND11_MODULE(_tmap_ogdf, m) {
     m.doc() = "TMAP OGDF layout extension";
@@ -114,13 +141,27 @@ PYBIND11_MODULE(_tmap_ogdf, m) {
 
     // LayoutResult
     py::class_<tmap::LayoutResult>(m, "LayoutResult", "Layout computation result")
-        .def_readonly("x", &tmap::LayoutResult::x, "X coordinates")
-        .def_readonly("y", &tmap::LayoutResult::y, "Y coordinates")
-        .def_readonly("s", &tmap::LayoutResult::s, "Edge source indices")
-        .def_readonly("t", &tmap::LayoutResult::t, "Edge target indices");
+        .def_property_readonly(
+            "x", [](const tmap::LayoutResult& r) { return vec_to_numpy(r.x); }, "X coordinates")
+        .def_property_readonly(
+            "y", [](const tmap::LayoutResult& r) { return vec_to_numpy(r.y); }, "Y coordinates")
+        .def_property_readonly(
+            "s", [](const tmap::LayoutResult& r) { return vec_to_numpy(r.s); }, "Edge source indices")
+        .def_property_readonly(
+            "t", [](const tmap::LayoutResult& r) { return vec_to_numpy(r.t); }, "Edge target indices")
+        .def_property_readonly(
+            "w", [](const tmap::LayoutResult& r) { return vec_to_numpy(r.w); }, "Original edge weights");
 
-    // Layout function
-    m.def("layout_from_edge_list", &tmap::layout_from_edge_list,
+    // Layout function (backward-compatible edge list API, releases GIL)
+    m.def(
+        "layout_from_edge_list",
+        [](uint32_t vertex_count,
+           const std::vector<std::tuple<uint32_t, uint32_t, float>>& edges,
+           tmap::LayoutConfig config,
+           bool create_mst) {
+            py::gil_scoped_release release;
+            return tmap::layout_from_edge_list(vertex_count, edges, config, create_mst);
+        },
         py::arg("vertex_count"),
         py::arg("edges"),
         py::arg("config") = tmap::LayoutConfig{},
@@ -142,6 +183,37 @@ PYBIND11_MODULE(_tmap_ogdf, m) {
         Returns
         -------
         LayoutResult
-            Result with x, y coordinates and edge topology (s, t)
+            Result with x, y coordinates and edge topology (s, t, w)
         )doc");
+
+    // Zero-Python-loop k-NN array API (releases GIL)
+    m.def(
+        "layout_from_knn_arrays",
+        [](py::array_t<int32_t, py::array::c_style | py::array::forcecast> indices,
+           py::array_t<float, py::array::c_style | py::array::forcecast> distances,
+           tmap::LayoutConfig config,
+           bool create_mst) {
+            if (indices.ndim() != 2 || distances.ndim() != 2) {
+                throw std::invalid_argument("indices and distances must be 2D arrays");
+            }
+            if (indices.shape(0) != distances.shape(0) || indices.shape(1) != distances.shape(1)) {
+                throw std::invalid_argument("indices and distances must have the same shape");
+            }
+            const uint32_t n = static_cast<uint32_t>(indices.shape(0));
+            const size_t k = static_cast<size_t>(indices.shape(1));
+            const int32_t* idx_ptr = indices.data();
+            const float* dist_ptr = distances.data();
+
+            tmap::LayoutResult res;
+            {
+                py::gil_scoped_release release;
+                res = tmap::layout_from_knn_arrays(n, idx_ptr, dist_ptr, k, config, create_mst);
+            }
+            return result_to_tuple(res);
+        },
+        py::arg("indices"),
+        py::arg("distances"),
+        py::arg("config") = tmap::LayoutConfig{},
+        py::arg("create_mst") = true,
+        "Compute 2D layout directly from contiguous (indices, distances) k-NN arrays.");
 }

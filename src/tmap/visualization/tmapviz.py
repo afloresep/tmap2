@@ -230,6 +230,10 @@ def _colormap_to_hex(name: str) -> list[str]:
     return hex_colors
 
 
+def _category_count(values):
+    return np.unique(values).size if isinstance(values, np.ndarray) else len(set(values))
+
+
 def _cycle_colormaps(
     colormaps_payload: dict[str, list[str]],
     columns: dict[str, Any],
@@ -239,7 +243,7 @@ def _cycle_colormaps(
     for col in columns.values():
         cmap_name = col.color if col.role in ("layout", "layout+label") else None
         if cmap_name and col.dtype == "categorical":
-            n = len(set(col.values))
+            n = _category_count(col.values)
             max_cats[cmap_name] = max(max_cats.get(cmap_name, 0), n)
     for cmap_name, needed in max_cats.items():
         if cmap_name in colormaps_payload and needed > len(colormaps_payload[cmap_name]):
@@ -254,8 +258,10 @@ def _coerce_column_values(
 ) -> list[Any] | NDArray:
     """Turn column values into a list or float array, rejecting text in numeric columns."""
     if isinstance(values, np.ndarray) and not categorical:
-        values = np.asarray(values, dtype=np.float32)
+        return np.asarray(values, dtype=np.float32)
     elif isinstance(values, np.ndarray):
+        if values.dtype.kind == "U":
+            return values
         values = values.tolist()
     else:
         values = list(values)
@@ -401,19 +407,24 @@ def _pack_numeric_binary(values: np.ndarray, dtype: str = "float32") -> bytes:
 
 def _pack_categorical_binary(values: Sequence[Any]) -> tuple[bytes, list[str]]:
     """Pack categorical column using dictionary encoding."""
-    unique_values: list[str] = []
-    value_to_idx: dict[str, int] = {}
-    indices: NDArray[np.uint32] = np.empty(len(values), dtype=np.uint32)
+    if isinstance(values, np.ndarray) and values.dtype.kind == "U":
+        unique, first, inverse = np.unique(values, return_index=True, return_inverse=True)
+        order = first.argsort()
+        indices = order.argsort().astype(np.uint32)[inverse]
+        dictionary = unique[order].tolist()
+    else:
+        import pandas as pd
 
-    for i, v in enumerate(values):
-        s = str(v)
-        if s not in value_to_idx:
-            value_to_idx[s] = len(unique_values)
-            unique_values.append(s)
-        indices[i] = value_to_idx[s]
+        codes, unique = pd.factorize(np.asarray(list(map(str, values)), dtype=object))
+        indices = codes.astype(np.uint32)
+        dictionary = unique.tolist()
+    return gzip.compress(indices.tobytes(), compresslevel=6), dictionary
 
-    compressed = gzip.compress(indices.tobytes(), compresslevel=6)
-    return compressed, unique_values
+
+def _numeric_column(values):
+    if isinstance(values, np.ndarray):
+        return np.asarray(values, dtype=np.float32)
+    return np.fromiter(map(_safe_float, values), dtype=np.float32, count=len(values))
 
 
 class TmapViz:
@@ -673,7 +684,7 @@ class TmapViz:
 
         if categorical:
             try:
-                unique_count = len(set(values))
+                unique_count = _category_count(values)
             except TypeError as exc:
                 raise ValueError(
                     "Categorical layout values must be hashable to compute unique categories."
@@ -1699,10 +1710,7 @@ class TmapViz:
                     "dictionary": dictionary,
                 }
             elif col.dtype == "continuous":
-                arr = np.array(
-                    [_safe_float(v) for v in col.values],
-                    dtype=np.float32,
-                )
+                arr = _numeric_column(col.values)
                 compressed = _pack_numeric_binary(arr, "float32")
                 columns_b64[name] = base64.b64encode(compressed).decode("ascii")
                 columns_meta[name] = {
@@ -1926,10 +1934,7 @@ class TmapViz:
                     "file": safe_name,
                 }
             elif col.dtype == "continuous":
-                arr = np.array(
-                    [_safe_float(v) for v in col.values],
-                    dtype=np.float32,
-                )
+                arr = _numeric_column(col.values)
                 compressed = _pack_numeric_binary(arr, "float32")
                 (output_dir / f"col_{safe_name}.bin").write_bytes(compressed)
                 columns_meta[name] = {
