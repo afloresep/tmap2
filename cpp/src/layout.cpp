@@ -1,10 +1,10 @@
-#include <mutex>
 #include "layout.hpp"
 
 #include "untangle.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -12,6 +12,7 @@
 #include <utility>
 
 // OGDF includes
+#include <ogdf/basic/Array.h>
 #include <ogdf/basic/Graph.h>
 #include <ogdf/basic/GraphAttributes.h>
 #include <ogdf/basic/PreprocessorLayout.h>
@@ -251,103 +252,71 @@ struct DisjointSet {
     }
 };
 
-// Bucket-sort + L1-cache-local deduplication of undirected edges (u < v),
-// keeping the minimum finite non-negative weight per undirected pair.
-// Also outputs the global maximum valid weight across input edges.
+// The layout depends on adjacency order. Keep the first occurrence of each
+// undirected pair in input order, even when a later occurrence is cheaper.
 template <typename VisitFn>
 std::vector<RawEdge> deduplicate_undirected_edges(
     uint32_t vertex_count,
     VisitFn&& visit_valid_edges,
     float& out_max_weight
 ) {
-    out_max_weight = 0.0f;
-    std::vector<uint32_t> deg(vertex_count, 0);
+    std::vector<size_t> offsets(static_cast<size_t>(vertex_count) + 1, 0);
+    visit_valid_edges([&](uint32_t u, uint32_t, float) { ++offsets[u + 1]; });
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
 
-    // Pass 1: count canonical undirected occurrences per smaller endpoint u
-    visit_valid_edges([&](uint32_t u, uint32_t /*v*/, float w) {
-        deg[u] += 1;
-        if (w > out_max_weight) out_max_weight = w;
-    });
-
-    std::vector<size_t> offset(static_cast<size_t>(vertex_count) + 1, 0);
-    for (uint32_t i = 0; i < vertex_count; ++i) {
-        offset[i + 1] = offset[i] + deg[i];
-    }
-    const size_t total = offset[vertex_count];
-    if (total == 0) {
-        return {};
-    }
-
-    // Pass 2: scatter (v, w) into per-u contiguous slices
-    std::vector<std::pair<uint32_t, float>> bucket(total);
-    std::vector<size_t> cursor(offset.begin(), offset.begin() + vertex_count);
-    visit_valid_edges([&](uint32_t u, uint32_t v, float w) {
-        bucket[cursor[u]++] = {v, w};
-    });
-
-    // Free cursor/deg early
-    {
-        std::vector<size_t>().swap(cursor);
-        std::vector<uint32_t>().swap(deg);
-    }
-
-    // Pass 3: sort each tiny per-u slice by v and collapse duplicates keeping min weight
+    // Group indices by smaller endpoint without reordering the edges themselves.
     std::vector<RawEdge> edges;
-    edges.reserve(total);
-    for (uint32_t u = 0; u < vertex_count; ++u) {
-        const size_t b = offset[u];
-        const size_t e = offset[u + 1];
-        if (b == e) continue;
-        if (e - b > 1) {
-            std::sort(
-                bucket.begin() + static_cast<std::ptrdiff_t>(b),
-                bucket.begin() + static_cast<std::ptrdiff_t>(e),
-                [](const auto& a, const auto& c) { return a.first < c.first; }
-            );
+    edges.reserve(offsets.back());
+    std::vector<size_t> indices(offsets.back());
+    visit_valid_edges([&](uint32_t u, uint32_t v, float w) {
+        indices[offsets[u]++] = edges.size();
+        edges.push_back({u, v, w});
+    });
+
+    // After scattering, offsets[u] is the end of u's bucket. A previous
+    // bucket's entry for v can be ignored by checking its smaller endpoint.
+    std::vector<size_t> first(vertex_count, edges.size());
+    for (size_t i : indices) {
+        auto& e = edges[i];
+        size_t& pos = first[e.v];
+        if (pos == edges.size() || edges[pos].u != e.u) {
+            pos = i;
+        } else {
+            edges[pos].w = std::min(edges[pos].w, e.w);
+            e.w = -1.0f;  // input weights have already been checked
         }
-        uint32_t cur_v = bucket[b].first;
-        float cur_w = bucket[b].second;
-        for (size_t idx = b + 1; idx < e; ++idx) {
-            const uint32_t nv = bucket[idx].first;
-            const float nw = bucket[idx].second;
-            if (nv == cur_v) {
-                if (nw < cur_w) cur_w = nw;
-            } else {
-                edges.push_back({u, cur_v, cur_w});
-                cur_v = nv;
-                cur_w = nw;
-            }
-        }
-        edges.push_back({u, cur_v, cur_w});
     }
+    edges.erase(std::remove_if(edges.begin(), edges.end(),
+        [](const RawEdge& e) { return e.w < 0.0f; }), edges.end());
+    out_max_weight = 0.0f;
+    for (const auto& e : edges) out_max_weight = std::max(out_max_weight, e.w);
     return edges;
 }
 
-// Compute Minimum Spanning Forest directly on flat edges via Kruskal's algorithm.
-// Avoids inserting millions of non-MST edges into OGDF's linked-list graph.
-std::vector<RawEdge> kruskal_mst(uint32_t vertex_count, std::vector<RawEdge>& edges) {
-    if (edges.empty() || vertex_count <= 1) {
-        return {};
+// Match OGDF's Kruskal tie breaking on a flat array. OGDF deletes rejected
+// edges in place, so the surviving edges must retain their insertion order.
+std::vector<RawEdge> kruskal_mst(uint32_t vertex_count, const std::vector<RawEdge>& edges) {
+    ogdf::Array<ogdf::Prioritized<size_t, float>, std::ptrdiff_t> ranked(edges.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        ranked[i] = {i, edges[i].w};
     }
-    std::sort(edges.begin(), edges.end(), [](const RawEdge& a, const RawEdge& b) {
-        if (a.w != b.w) return a.w < b.w;
-        if (a.u != b.u) return a.u < b.u;
-        return a.v < b.v;
-    });
+    ranked.quicksort();
 
     DisjointSet dsu(vertex_count);
-    std::vector<RawEdge> mst;
-    const size_t max_mst_edges = static_cast<size_t>(vertex_count) - 1;
-    mst.reserve(std::min(edges.size(), max_mst_edges));
-
-    for (const RawEdge& e : edges) {
+    std::vector<size_t> selected;
+    const size_t max_edges = static_cast<size_t>(vertex_count) - 1;
+    selected.reserve(std::min(edges.size(), max_edges));
+    for (const auto& entry : ranked) {
+        const auto& e = edges[entry.item()];
         if (dsu.unite(e.u, e.v)) {
-            mst.push_back(e);
-            if (mst.size() == max_mst_edges) {
-                break;
-            }
+            selected.push_back(entry.item());
+            if (selected.size() == max_edges) break;
         }
     }
+    std::sort(selected.begin(), selected.end());
+    std::vector<RawEdge> mst;
+    mst.reserve(selected.size());
+    for (size_t i : selected) mst.push_back(edges[i]);
     return mst;
 }
 
