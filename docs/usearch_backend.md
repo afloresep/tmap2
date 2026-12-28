@@ -1,4 +1,4 @@
-# USearch Backend: Fast kNN for Binary, Cosine, and Euclidean Data
+# Neighbor search with USearch
 
 This guide explains the USearch nearest-neighbor backend in TMAP, when it's used, and how it compares to MinHash+LSH.
 
@@ -6,16 +6,16 @@ This guide explains the USearch nearest-neighbor backend in TMAP, when it's used
 
 ## What USearch Does
 
-[USearch](https://github.com/unum-cloud/usearch) is a nearest-neighbor library with several distance metrics. TMAP uses it for:
+[USearch](https://github.com/unum-cloud/usearch) is a nearest-neighbor library with several distance metrics. TMAP uses it for three kinds of search.
 
-- **Binary Jaccard**: the estimator's backend for 0/1 matrices such as molecular fingerprints
+- **Jaccard** distance on 0/1 matrices such as molecular fingerprints
 - **Cosine** distance on dense vectors
 - **Euclidean** distance on dense vectors
 
-It runs in one of two modes:
+The search mode depends on the input.
 
-- **Exact**: compares each query with every vector. Used for cosine and euclidean below 50,000 points.
-- **HNSW** (Hierarchical Navigable Small World): an approximate graph index that stays fast at millions of points. Used for cosine and euclidean from 50,000 points up, and always for binary Jaccard.
+- **Exact search** compares each query with every vector. Used for cosine and euclidean below 50,000 points.
+- **HNSW** (Hierarchical Navigable Small World) is an approximate graph index that stays fast at millions of points. Used for cosine and euclidean from 50,000 points up, and always for binary Jaccard.
 
 For binary data, USearch computes the Jaccard distance on the packed bits themselves, so there is no MinHash approximation in the distance.
 
@@ -35,15 +35,19 @@ Fast Neighbor Queries -> k-NN Graph -> TMAP Layout
 
 ### Through the estimator (automatic)
 
-Binary matrices are automatically routed to USearch:
+Binary matrices are automatically routed to USearch.
 
 ```python
+import numpy as np
 from tmap import TMAP
+
+fingerprints = np.random.default_rng(42).integers(0, 2, (1000, 2048), dtype=np.uint8)
 
 # Binary fingerprints → USearch Jaccard (automatic)
 model = TMAP(metric="jaccard", n_neighbors=20).fit(fingerprints)
 
 # Lists of feature indices or string tokens → MinHash + LSH (automatic)
+list_of_index_lists = [np.flatnonzero(row).tolist() for row in fingerprints]
 model = TMAP(metric="jaccard", n_neighbors=20).fit(list_of_index_lists)
 ```
 
@@ -51,7 +55,7 @@ After fitting on a binary matrix, the index is kept as `model.index_`, so `trans
 
 ### Standalone (no TMAP, no layout)
 
-Use the index directly for kNN queries without building a tree:
+Use the index directly for kNN queries without building a tree.
 
 ```python
 from tmap.index import USearchIndex
@@ -86,7 +90,7 @@ For dense vectors, use `idx.build_from_vectors(X, metric="cosine")` or `metric="
 
 USearch builds a navigable small-world graph where each node is connected to its approximate nearest neighbors. Queries traverse this graph greedily, visiting nodes closer and closer to the target.
 
-For binary data (`dtype='b1x8'`), the distance function is exact bitwise Jaccard:
+For binary data (`dtype='b1x8'`), the distance function is exact bitwise Jaccard.
 
 ```
 Jaccard distance = 1 - popcount(A AND B) / popcount(A OR B)
@@ -94,7 +98,7 @@ Jaccard distance = 1 - popcount(A AND B) / popcount(A OR B)
 
 This is computed on packed bytes using hardware popcount instructions, making individual distance computations very fast.
 
-**Difference from MinHash+LSH:** USearch compares the original bit vectors. MinHash first compresses the data into fixed-width hash signatures, and the Jaccard distance is then estimated from those signatures. That estimate is part of why LSH finds fewer of the true neighbors on binary data.
+USearch compares the original bit vectors. MinHash first compresses the data into fixed-width hash signatures, and the Jaccard distance is then estimated from those signatures. That estimate is part of why LSH finds fewer of the true neighbors on binary data.
 
 ### When USearch is used vs MinHash+LSH
 
@@ -111,13 +115,9 @@ The estimator detects the input type automatically. A dense matrix with values o
 
 ## Performance
 
-All numbers below come from one Apple M4 Pro laptop (12 cores, 24 GB RAM, usearch 2.23) and use the settings `TMAP.fit` uses: USearch with `expansion_search=512` on all cores, and MinHash with 512 permutations plus an LSHForest with `l=128` and `kc=50`. Rerun them on your own machine with:
+These measurements used an Apple M4 Pro laptop with 12 cores, 24 GB RAM and USearch 2.23. USearch ran with `expansion_search=512` on all cores. The comparison used 512 MinHash permutations and an LSHForest with `l=128` and `kc=50`.
 
-```bash
-python scripts/bench_usearch_vs_lsh.py
-```
-
-Two datasets are used: random binary vectors (1024 bits, 10% of bits set), and Morgan fingerprints (radius 2, 2048 bits) of the 64,098 molecules in `examples/cluster_65053.csv`. Timings are single runs (best of 2 for the smaller sizes) and move by a few percent between runs.
+The two datasets are random binary vectors (1024 bits, 10% of bits set), and Morgan fingerprints (radius 2, 2048 bits) of the 64,098 molecules in `examples/cluster_65053.csv`. Timings are single runs (best of 2 for the smaller sizes) and move by a few percent between runs.
 
 ### Recall
 
@@ -130,11 +130,11 @@ Recall@20 against exact Jaccard neighbors, with the point itself left out. Jacca
 | Random binary | 10,000 | 99.6% | 24.6% |
 | Random binary | 50,000 | 87.3% | 12.5% |
 
-On real fingerprints USearch finds almost every true neighbor, and LSH finds about five in six. Random vectors are a worst case for both. In random data the true 20th neighbor is barely closer than an average point (Jaccard distance about 0.89 against 0.95), so neither the MinHash prefixes nor the HNSW graph have much to go on. For the Morgan fingerprints the gap is wide (0.45 against 0.82). A higher `expansion_search` brings USearch back on random data: 96.0% at 1024 and 99.3% at 2048 for 50,000 points, at 1.4 and 3.3 times the query time.
+On real fingerprints USearch finds almost every true neighbor, and LSH finds about five in six. Random vectors are a worst case for both. In random data the true 20th neighbor is barely closer than an average point (Jaccard distance about 0.89 against 0.95), so neither the MinHash prefixes nor the HNSW graph have much to go on. For the Morgan fingerprints the gap is wide (0.45 against 0.82). A higher `expansion_search` brings USearch back on random data. Recall reached 96.0% at 1024 and 99.3% at 2048 for 50,000 points, at 1.4 and 3.3 times the query time.
 
 ### Build + kNN graph time
 
-Random binary vectors, k=20:
+The table uses random binary vectors and 20 neighbors per row.
 
 | n | USearch build | USearch kNN | USearch total | LSH total | USearch memory | LSH memory |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -189,7 +189,7 @@ USearch is the default for binary data because it finds more of the true neighbo
 
 The main quality knob. Higher values improve recall at the cost of slower queries.
 
-At n=10,000 (recall@20, same tie-aware count as above):
+The table shows recall for 20 neighbors among 10,000 points, with ties counted as above.
 
 | expansion_search | Morgan fingerprints | Random binary | kNN time (random) |
 |---|---|---|---|
@@ -199,7 +199,7 @@ At n=10,000 (recall@20, same tie-aware count as above):
 
 On real fingerprints the setting barely matters at this size. On harder data, and on larger datasets, the higher values pay off.
 
-For binary Jaccard, the estimator uses `expansion_search=512`. For cosine and euclidean it uses the `USearchIndex` default of 200 (which only matters once the index switches to HNSW at 50,000 points). For standalone use, set it in the constructor:
+For binary Jaccard, the estimator uses `expansion_search=512`. For cosine and euclidean it uses the `USearchIndex` default of 200 (which only matters once the index switches to HNSW at 50,000 points). For standalone use, set it in the constructor.
 
 ```python
 idx = USearchIndex(expansion_search=256)  # faster, slightly lower recall
@@ -223,8 +223,8 @@ idx = USearchIndex(connectivity=64)  # default is 32
 
 The HNSW build uses every core by default (`threads=0`). Threads insert points in a slightly different order on each run, so the graph, and with it the returned neighbors, can change a little between runs. That can change the tree and the layout.
 
-- Standalone: `USearchIndex(threads=1)` builds on one thread and gives the same index every time.
-- Estimator: `TMAP(..., reproducible=True)` does the same for you. The HNSW build gets roughly 5 to 7 times slower at 10k+ points.
+- `USearchIndex(threads=1)` builds on one thread and gives the same index every time.
+- `TMAP(..., reproducible=True)` does the same for you. The HNSW build gets roughly 5 to 7 times slower at 10k+ points.
 - Exact search (cosine/euclidean below 50,000 points) gives the same neighbors on every run.
 
 The `seed` argument of `USearchIndex` is stored with the index as metadata. USearch itself does not use it.
@@ -235,5 +235,5 @@ The `seed` argument of `USearchIndex` is stored with the index as metadata. USea
 
 - **Sparse matrices** go through MinHash+LSH so they don't have to be densified
 - **Variable-length data** (sets, strings) requires MinHash encoding, so LSH is used
-- **HNSW is approximate**: recall can drop on large datasets with weak neighbor structure (87% on 50,000 random vectors at the default settings, see above)
-- **Build time**: the HNSW build and the all-vs-all query dominate the run time at large sizes
+- **HNSW is approximate**. Recall can drop on large datasets with weak neighbor structure (87% on 50,000 random vectors at the default settings, see above)
+- The HNSW build and the all-vs-all query dominate the run time at large sizes

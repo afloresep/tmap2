@@ -1,6 +1,6 @@
 # Molecule Tutorial
 
-This tutorial walks through a full chemistry workflow:
+Build an interactive map from the [example molecule table](../examples/cluster_65053.csv).
 
 1. Load SMILES from `examples/cluster_65053.csv`
 2. Compute Morgan fingerprints
@@ -80,7 +80,7 @@ viz.add_color_layout("QED", props["qed"].tolist(), color="magma")
 viz.add_label("Murcko Scaffold", scaffolds.tolist())
 ```
 
-This gives you:
+The map now includes three kinds of information.
 
 - molecule structures in tooltips
 - multiple property views
@@ -96,11 +96,11 @@ viz.show(width=1000, height=650, controls=True)
 
 Use this when you want to switch color layers, filter categories, and inspect points interactively in Jupyter.
 
-Note: notebook widgets do not draw tree edges yet, and they warn about it. HTML export does draw them.
+The widget shows points and warns when it skips the tree edges. Use the HTML export to see the edges.
 
 ## 6. Follow The Tree
 
-The fitted model answers questions about the tree directly:
+The fitted model answers questions about the tree directly.
 
 ```python
 a, b = 0, 100
@@ -111,7 +111,7 @@ print(model.distance(a, b))   # summed Jaccard distance along the path
 steps = model.hops_from(a)    # edges from molecule a to every other molecule
 ```
 
-`model.distances_from(a)` gives the summed distances instead of edge counts. Both make good color layers: `viz.add_color_layout("Hops from 0", steps.tolist())`.
+`model.distances_from(a)` gives the summed distances instead of edge counts. To color the map by hop count, run `viz.add_color_layout("Hops from 0", steps.tolist())`.
 
 ## 7. Save A Shareable HTML File
 
@@ -141,7 +141,7 @@ This is useful when you want to keep the fitted tree and coordinates for later a
 
 ## 10. Script Version
 
-If you want the same workflow as a script, run:
+Run the [chemistry example](../examples/chemistry/molecules_tmap.py) from the repository root.
 
 ```bash
 python examples/chemistry/molecules_tmap.py --nrows 3000 --output examples/cluster_65053.html

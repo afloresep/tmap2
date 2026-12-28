@@ -1,17 +1,17 @@
-# Visualization Guide
+# Visualization guide
 
-`TmapViz` is the public visualization object in TMAP.
+Use `model.to_tmapviz()` after fitting a map. Add a color layer for each property you want to compare and labels for details that should appear when you select a point.
 
-The most useful mental model is simple:
+| Goal | Method |
+| --- | --- |
+| Explore points in Jupyter | `viz.show()` |
+| Share the tree in a browser | `viz.write_html("map.html")` |
+| Serve a larger map | `viz.serve()` or `viz.write_static("site/")` |
+| Make a figure | `model.plot_static()` |
 
-- `show(...)` for notebooks
-- `write_html(...)` for one shareable file
-- `serve(...)` or `write_static(...)` for larger maps
-- `model.plot_static(...)` for figures
+The example uses the [bundled CSV](../examples/cluster_65053.csv). Run it from the repository root with `pip install "tmap2[chemistry]"`. In a script, guard the entry point with `if __name__ == "__main__":` for multiprocessing.
 
-This guide uses the molecule example from `examples/cluster_65053.csv`. Run the code from the repository root. In a script, put it under `if __name__ == "__main__":`, because the chemistry helpers start worker processes.
-
-## Build A Base Visualization
+## Build a map
 
 ```python
 import pandas as pd
@@ -51,14 +51,14 @@ viz.show(width=1000, height=650, controls=True)
 
 `viz.to_widget(...)` builds the same jupyter-scatter object without displaying it, if you want to customize it first.
 
-Good for:
+The widget lets you do the following.
 
 - switching color layouts
 - filtering categories
 - inspecting tooltips
 - staying inside a notebook
 
-Current limitations:
+Two details matter when switching between Jupyter and HTML.
 
 - The widget draws points only. It warns about the tree edges and skips them; the HTML export draws them. Use `model.to_tmapviz(include_edges=False)` if you only need the widget and want to avoid the warning.
 - The widget's filter menu lists categorical columns only. Continuous `add_filter` columns and the `filterable` setting apply to the HTML output.
@@ -74,7 +74,7 @@ path = viz.write_html("cluster_65053.html")
 print(path)
 ```
 
-Good for:
+The widget lets you do the following.
 
 - sharing a result
 - opening the map in a browser without a server
@@ -84,7 +84,7 @@ The data is embedded in the file. The page loads a few JavaScript libraries from
 
 ## Larger Maps
 
-For maps with millions of points, one HTML file gets heavy. Two options keep the data in separate files that the page fetches over HTTP, loading color columns only when you select them:
+For maps with millions of points, one HTML file gets heavy. Two options keep the data in separate files that the page fetches over HTTP, loading color columns only when you select them.
 
 ```python
 viz.write_static("cluster_65053_site/")   # files for any static web host
@@ -115,7 +115,7 @@ viz.add_color_layout(
 )
 ```
 
-Use this for discrete labels or small integer sets. Categorical layouts take a qualitative palette such as `tab10` (the default), `tab20`, `Set1` or `Dark2`. You can also pass your own colors, either as a list of hex strings (one per category, in order of first appearance) or as a dict from category to hex color:
+Use this for discrete labels or small integer sets. Categorical layouts take a qualitative palette such as `tab10` (the default), `tab20`, `Set1` or `Dark2`. You can also pass your own colors, either as a list of hex strings (one per category, in order of first appearance) or as a dict from category to hex color.
 
 ```python
 viz.add_color_layout("Series", series, categorical=True, color={"A": "#e41a1c", "B": "#377eb8"})
@@ -134,12 +134,12 @@ Use this when people should be able to filter on a column, but it does not need
 to be one of the colors they can switch between. Numbers get a slider, groups
 get one clickable bar each. Choosing colors is the slow part of
 `add_color_layout`, and this skips it, so extra filter columns cost very little.
-A name can only be one or the other: calling `add_filter` with the name of an
+Calling `add_filter` with the name of an
 existing color layout raises an error.
 
 Color layouts are already filterable, so the panel shows the `add_filter`
 columns and the color layouts together. To say exactly what the panel shows,
-set `filterable`:
+set `filterable`.
 
 ```python
 viz.filterable = ["MW", "LogP", "TPSA"]
@@ -153,7 +153,7 @@ Pass `add_as_label=False` to keep a filter column out of the tooltip.
 viz.add_label("Murcko Scaffold", scaffolds.tolist())
 ```
 
-Use labels for text that should appear in the tooltip but should not control colors. Label columns are also what the search box looks through. To limit search to some columns, set `searchable`:
+Use labels for text that should appear in the tooltip but should not control colors. Label columns are also what the search box looks through. To limit search to some columns, set `searchable`.
 
 ```python
 viz.searchable = ["Murcko Scaffold"]
@@ -180,7 +180,7 @@ This enables SMILES structure rendering in tooltips and cards. The column is cal
 
 ## Cards, Links And Formatting
 
-Clicking a point pins a card with its details. `configure_card` picks what goes on it:
+Clicking a point pins a card with its details. `configure_card` picks what goes on it.
 
 ```python
 viz.configure_card(
@@ -192,7 +192,7 @@ viz.configure_card(
 
 In link URLs, `{column name}` is replaced with that point's value in the column. Values are URL-encoded, so build the link from an ID column; a column that already holds full URLs won't work as a link template.
 
-`configure_column` sets per-column display hints:
+`configure_column` sets per-column display hints.
 
 ```python
 viz.configure_column("MW", display_name="Molecular weight", format="fixed:1")
@@ -203,7 +203,7 @@ viz.configure_column("QED", format="fixed:2", copyable=True)
 
 ## Styling
 
-Page settings are plain attributes on the `TmapViz`:
+Page settings are plain attributes on the `TmapViz`.
 
 ```python
 viz.background_color = "#FFFFFF"
@@ -214,7 +214,7 @@ viz.set_edge_style(color="#999999", width=1.0, opacity=0.4)
 
 ## Static Figures
 
-For papers and slides, draw the map with matplotlib:
+For papers and slides, draw the map with matplotlib.
 
 ```python
 ax = model.plot_static(color_by=props["qed"], color_map="magma", point_size=2)
@@ -225,7 +225,7 @@ Tree edges are drawn behind the points by default (`edges=False` turns them off)
 
 ## Shortcuts On The Model
 
-If you don't need extra columns, the fitted model can skip the `TmapViz` step:
+If you don't need extra columns, the fitted model can skip the `TmapViz` step.
 
 | Call | Same as |
 |------|---------|

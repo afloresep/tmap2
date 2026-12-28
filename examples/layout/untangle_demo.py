@@ -87,10 +87,9 @@ def count_crossings(x, y, s, t):
                     continue
                 ax, ay, bx, by = ex0[i], ey0[i], ex1[i], ey1[i]
                 cx, cy, dxp, dyp = ex0[j], ey0[j], ex1[j], ey1[j]
-                if (
-                    _orient(ax, ay, bx, by, cx, cy) != _orient(ax, ay, bx, by, dxp, dyp)
-                    and _orient(cx, cy, dxp, dyp, ax, ay) != _orient(cx, cy, dxp, dyp, bx, by)
-                ):
+                if _orient(ax, ay, bx, by, cx, cy) != _orient(ax, ay, bx, by, dxp, dyp) and _orient(
+                    cx, cy, dxp, dyp, ax, ay
+                ) != _orient(cx, cy, dxp, dyp, bx, by):
                     seen.add(key)
                     p = _intersection(ax, ay, bx, by, cx, cy, dxp, dyp)
                     if p is not None:

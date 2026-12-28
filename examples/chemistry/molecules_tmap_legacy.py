@@ -54,8 +54,6 @@ def main() -> None:
     model = TMAP(
         metric="jaccard",
         n_neighbors=20,
-        n_permutations=512,
-        kc=50,
         seed=42,
         layout_config=cfg,
     ).fit(fps)

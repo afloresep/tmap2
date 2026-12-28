@@ -1,4 +1,4 @@
-# Understanding LSH Forest: A Visual Guide
+# How LSH Forest works
 
 This guide explains how LSH Forest works in TMAP and helps you choose the right query methods and parameters.
 
@@ -10,7 +10,7 @@ LSH Forest is an **index structure** for fast approximate nearest neighbor searc
 
 Comparing every item with every other item takes O(n²) time. LSH Forest sorts slices of the MinHash signatures so that likely neighbors end up next to each other, and then only compares those.
 
-**When TMAP uses it:** `TMAP(metric="jaccard").fit(X)` builds an LSH Forest for lists of feature indices, lists of string tokens and SciPy sparse matrices. Dense 0/1 matrices go to USearch instead (see the [USearch guide](usearch_backend.md)). The estimator picks `l` itself and uses its own `n_permutations` (512) and `kc` (50); after fitting, the forest is available as `model.lsh_forest_`. This guide covers using the class directly.
+`TMAP(metric="jaccard").fit(X)` builds an LSH Forest for lists of feature indices, lists of string tokens and SciPy sparse matrices. Dense 0/1 matrices go to USearch instead (see the [USearch guide](usearch_backend.md)). The estimator picks `l` itself and uses its own `n_permutations` (512) and `kc` (50); after fitting, the forest is available as `model.lsh_forest_`. This guide covers using the class directly.
 
 ```txt
 MinHash Signatures
@@ -25,16 +25,17 @@ Fast Neighbor Queries → k-NN Graph → TMAP Layout
 ## Quick Start
 
 ```python
+import numpy as np
 from tmap import MinHash, LSHForest
 
-# 1. Encode your data
+fingerprints = np.random.default_rng(42).integers(0, 2, (1000, 2048), dtype=np.uint8)
 mh = MinHash(num_perm=128, seed=42)
 signatures = mh.batch_from_binary_array(fingerprints)
 
 # 2. Build the index
 lsh = LSHForest(d=128, l=32)  # d must match num_perm
 lsh.batch_add(signatures)
-lsh.index()  # Don't forget this!
+lsh.index()
 
 # 3. Build k-NN graph (main output for TMAP)
 knn = lsh.get_knn_graph(k=20, kc=50)
@@ -48,10 +49,10 @@ Think of LSH Forest as maintaining several sorted indexes over different parts o
 
 ### Adaptive Prefix Search
 
-1. **Split**: Each signature is split into `l` consecutive bands.
-2. **Sort**: Each band becomes a prefix tree represented by lexicographically sorted row IDs.
-3. **Query**: Search for complete-band matches first. If there are too few candidates, shorten every tree prefix by one MinHash value and repeat.
-4. **Refine**: Rank the collected candidates by their full MinHash-signature distance.
+1. Split each signature into `l` consecutive bands.
+2. Sort row IDs by the values in each band.
+3. Search for full band matches. If there are too few candidates, shorten each prefix by one value and repeat.
+4. Rank candidates by their full MinHash signature distance.
 
 ```txt
 Signature (128 values)
@@ -92,7 +93,7 @@ Controls the **recall vs speed** tradeoff.
 | `d=128, l=32` | 4 | What `TMAP` picks for up to a million points |
 | `d=128, l=64` | 2 | Aggressive, usually unnecessary with prefix backoff |
 
-**Rule of thumb:** Start with `l=d//4`, the same band width of 4 that `TMAP` uses (it was the best setting on 100k molecules), and tune `kc` next. Memory grows linearly with `l`. Above a million points `TMAP` widens the bands gradually (width 5 at about 2M points, 6 at about 4M).
+Start with `l=d//4`, the same band width of 4 that `TMAP` uses (it was the best setting on 100k molecules), and tune `kc` next. Memory grows linearly with `l`. Above a million points `TMAP` widens the bands gradually (width 5 at about 2M points, 6 at about 4M).
 
 If `d` is not a multiple of `l`, the last `d % l` values of each signature are not indexed. For example, `d=128, l=48` gives bands of 2 values and leaves 32 values out.
 
@@ -107,7 +108,7 @@ Controls whether the methods that look up signatures by ID are available. The pr
 
 | Value | Capabilities |
 |-------|--------------|
-| `True` (default) | Full functionality: queries, distances, k-NN graph |
+| `True` (default) | Queries, distances and graph construction |
 | `False` | `query(signature, k)` only |
 
 ```python
@@ -118,7 +119,7 @@ lsh = LSHForest(d=128, store=False)
 lsh = LSHForest(d=128, store=True)
 ```
 
-**Note:** With `store=False`, `get_knn_graph()`, `query_by_id()`, `query_linear_scan()`, `query_linear_scan_by_id()`, `query_external_batch()`, `linear_scan()`, `get_distance_by_id()`, `get_all_distances()` and `get_hash()` all raise `ValueError`.
+With `store=False`, `get_knn_graph()`, `query_by_id()`, `query_linear_scan()`, `query_linear_scan_by_id()`, `query_external_batch()`, `linear_scan()`, `get_distance_by_id()`, `get_all_distances()` and `get_hash()` all raise `ValueError`.
 
 ### `weighted` - Weighted MinHash Support
 
@@ -132,11 +133,11 @@ lsh = LSHForest(d=128, weighted=False)
 lsh = LSHForest(d=128, weighted=True)
 ```
 
-**Important:** Weighted signatures have shape `(d, 2)` vs regular `(d,)`.
+Weighted signatures have shape `(d, 2)` vs regular `(d,)`.
 
 ---
 
-## Query Methods: Which One to Use?
+## Choosing a query method
 
 Which query method to use depends on whether the point is already in the index and whether you need distances.
 
@@ -178,7 +179,7 @@ What do you need?
 
 ## Method Details
 
-### `get_knn_graph(k, kc)`: The Primary Method
+### Build a neighbor graph with `get_knn_graph(k, kc)`
 
 **Use this for building TMAP visualizations.**
 
@@ -193,18 +194,18 @@ print(f"Found neighbors for {knn.n_nodes} points")
 print(f"Each point has up to {knn.k} neighbors")
 ```
 
-**Parameters:**
+**Parameters**
 
-- `k`: Number of neighbors per point
-- `kc`: Search quality multiplier (searches `k * kc` candidates, keeps best `k`)
+- `k` sets the number of neighbors per point.
+- `kc` controls how many candidates to compare. The search considers up to `k * kc` candidates and keeps the best `k`.
 
-**Returns:** `KNNGraph` object with `indices` and `distances` arrays.
+The result is a `KNNGraph` with `indices` and `distances` arrays.
 
-**Note:** Self is excluded from neighbors. Point 0's neighbors won't include 0.
+Self is excluded from neighbors. Point 0's neighbors won't include 0.
 
 ---
 
-### `query_linear_scan(signature, k, kc)`: Query New Point
+### Query a new point with `query_linear_scan(signature, k, kc)`
 
 **For querying a point not in the index.**
 
@@ -220,7 +221,7 @@ for distance, idx in neighbors:
     print(f"Neighbor {idx}: distance = {distance:.3f}")
 ```
 
-**How it works:**
+**How it works**
 
 1. LSH query finds `k * kc` candidates
 2. Linear scan computes exact distances to candidates
@@ -230,7 +231,7 @@ For many new points, `query_external_batch(signatures, k, kc)` does the same in 
 
 ---
 
-### `query_linear_scan_by_id(id, k, kc)`: Query Existing Point
+### Query an indexed point with `query_linear_scan_by_id(id, k, kc)`
 
 **For querying a point that's already indexed.**
 
@@ -245,7 +246,7 @@ for distance, idx in neighbors:
 
 ---
 
-### `query(signature, k)`: Fast Approximate Query
+### Fast Approximate Query with `query(signature, k)`
 
 **For getting candidate indices without distance computation.**
 
@@ -255,11 +256,11 @@ candidates = lsh.query(signature, k=100)
 print(f"Found {len(candidates)} candidates")
 ```
 
-**Note:** Results come back as an int32 array, not sorted by distance. Use `linear_scan()` to refine. `query_by_id()` works the same way for an indexed point, and the point itself is among its results.
+Results come back as an int32 array, not sorted by distance. Use `linear_scan()` to refine. `query_by_id()` works the same way for an indexed point, and the point itself is among its results.
 
 ---
 
-### `linear_scan(signature, indices, k)`: Refine Candidates
+### Refine Candidates with `linear_scan(signature, indices, k)`
 
 **For computing exact distances on a subset.**
 
@@ -290,7 +291,7 @@ How many neighbors to keep per point.
 | 20-30 | Good connectivity | Most cases |
 | 50-100 | Very dense graph | When connectivity is critical |
 
-**Tip:** If your map falls apart into separate islands, increase `k` or `kc`. `TMAP` itself joins the pieces with bridging edges by default (`connect_components=True`) and reports how many there were in `model.n_components_`; the low-level `layout_from_lsh_forest` leaves them separate.
+If your map falls apart into separate islands, increase `k` or `kc`. `TMAP` itself joins the pieces with bridging edges by default (`connect_components=True`) and reports how many there were in `model.n_components_`; the low-level `layout_from_lsh_forest` leaves them separate.
 
 ### `kc` - Search Quality Multiplier
 
@@ -302,7 +303,7 @@ How many candidates to consider before keeping best `k`. Every `LSHForest` metho
 | 50 | k × 50 | Good | Good |
 | 100 | k × 100 | High | Slower |
 
-**Why kc matters:** LSH is approximate. Higher `kc` means checking more candidates, increasing the chance of finding true nearest neighbors.
+LSH is approximate. Higher `kc` means checking more candidates, increasing the chance of finding true nearest neighbors.
 
 ```python
 # Fast but may miss some neighbors
@@ -354,7 +355,7 @@ lsh = LSHForest.load("my_index.pkl")
 knn = lsh.get_knn_graph(k=20, kc=50)
 ```
 
-**What's saved:**
+**What's saved**
 
 - All signatures
 - Sorted prefix-tree row IDs
@@ -364,7 +365,7 @@ knn = lsh.get_knn_graph(k=20, kc=50)
 
 ## Workflow Patterns
 
-### Pattern 1: Build Once, Query Many
+### 1. Build Once, Query Many
 
 ```python
 # Build index (expensive)
@@ -378,7 +379,7 @@ lsh = LSHForest.load("index.pkl")
 knn = lsh.get_knn_graph(k=20, kc=50)
 ```
 
-### Pattern 2: Incremental Updates
+### 2. Incremental Updates
 
 ```python
 # Initial index
@@ -394,7 +395,7 @@ lsh.index()  # Must re-index after adding
 knn = lsh.get_knn_graph(k=20, kc=50)
 ```
 
-### Pattern 3: Query New Points
+### 3. Query New Points
 
 ```python
 # Build index of known compounds
@@ -485,7 +486,7 @@ lsh = LSHForest(d=128, weighted=True)
 
 ## KNNGraph Object
 
-The `get_knn_graph()` method returns a `KNNGraph` object:
+The `get_knn_graph()` method returns a `KNNGraph` object.
 
 ```python
 knn = lsh.get_knn_graph(k=20, kc=50)
@@ -505,9 +506,9 @@ point_0_distances = knn.distances[0]
 
 To get a tree from it, use `tmap.graph.tree_from_knn_graph(knn)`; to lay it out, use `tmap.layout.layout_from_knn_graph(knn)`; or pass it to `TMAP().fit(knn_graph=knn)` for a full map.
 
-**Special values:**
-- `indices[i, j] == -1`: No valid neighbor (sparse)
-- `distances[i, j] >= 2.0`: Invalid distance marker
+**Special values**
+- `indices[i, j] == -1` means no neighbor was found.
+- `distances[i, j] >= 2.0` marks a missing distance.
 
 ---
 

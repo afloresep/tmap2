@@ -1,8 +1,8 @@
-# Understanding MinHash: A Visual Guide
+# How MinHash works
 
 This guide explains how MinHash encoding works in TMAP and helps you choose the right method for your data.
 
-**When TMAP uses MinHash:** `TMAP(metric="jaccard").fit(X)` sends a dense 0/1 matrix (such as Morgan fingerprints) to USearch, which compares the raw bits and skips MinHash entirely (see the [USearch guide](usearch_backend.md)). MinHash + LSHForest is used for lists of feature indices, lists of string tokens, and SciPy sparse matrices. The estimator then encodes with 512 permutations and `minhash_seed=42`. Everything below is about the lower-level `MinHash` class, which you can use directly on any of these inputs.
+`TMAP(metric="jaccard").fit(X)` sends a dense 0/1 matrix (such as Morgan fingerprints) to USearch, which compares the raw bits and skips MinHash entirely (see the [USearch guide](usearch_backend.md)). MinHash + LSHForest is used for lists of feature indices, lists of string tokens, and SciPy sparse matrices. The estimator then encodes with 512 permutations and `minhash_seed=42`. Everything below is about the lower-level `MinHash` class, which you can use directly on any of these inputs.
 
 ---
 
@@ -20,10 +20,10 @@ Your Data (2048-bit fingerprint)
 Compact Signature (128 values)
 ```
 
-TMAP uses this compression because:
+Signatures have two useful properties.
 
-1. **Fixed length**: every item becomes the same number of values, whether it has five elements or five thousand. Sets of tokens and sparse features can't be packed into a fixed bit vector, so this is what makes them searchable.
-2. **Indexing**: LSH Forest indexes these signatures, so similar items can be found without comparing every pair.
+1. Every item has the same number of values, whether it has five elements or five thousand.
+2. LSH Forest can index these signatures to find neighbors without comparing every pair.
 
 A signature takes 8 bytes per permutation (1 KB at 128 permutations), which is more than a bit-packed 2048-bit fingerprint (256 bytes). For dense fingerprints, compression is not the reason to use MinHash.
 
@@ -32,13 +32,14 @@ A signature takes 8 bytes per permutation (1 KB at 128 permutations), which is m
 ## Quick Start
 
 ```python
+import numpy as np
 from tmap import MinHash
 
 # Create encoder
 mh = MinHash(num_perm=128, seed=42)
 
 # Encode fingerprints (most common case)
-fingerprints = load_your_data()  # shape: (n_samples, n_bits)
+fingerprints = np.random.default_rng(42).integers(0, 2, (1000, 2048), dtype=np.uint8)
 signatures = mh.batch_from_binary_array(fingerprints)
 
 # Now use with LSHForest
@@ -96,7 +97,7 @@ What type of data do you have?
 
 ## Method Details
 
-### `batch_from_binary_array()`: Dense Fingerprints
+### Dense Fingerprints with `batch_from_binary_array()`
 
 **Use this when your fingerprints are a 0/1 matrix.**
 
@@ -114,9 +115,9 @@ signatures = mh.batch_from_binary_array(fingerprints)
 print(signatures.shape)  # (10000, 128)
 ```
 
-**Performance:** the time goes into the set bits, so speed depends mostly on how many bits are 1. Sparse fingerprints such as Morgan (a few percent of bits set) encode several times faster than the half-full random matrix above. If fewer than 30% of the bits are set on average, the method switches to the sparse kernel by itself.
+Encoding time depends mostly on the number of set bits. The method switches to the sparse kernel when fewer than 30% of the bits are set on average.
 
-**When to use:**
+**When to use**
 
 - Molecular fingerprints (ECFP, MACCS, etc.)
 - Any dense binary data
@@ -124,28 +125,28 @@ print(signatures.shape)  # (10000, 128)
 
 ---
 
-### `from_binary_array()`: Single Fingerprint
+### Single Fingerprint with `from_binary_array()`
 
 **For encoding one fingerprint at a time.**
 
 ```python
 # Single fingerprint
-fp = np.array([1, 0, 1, 1, 0, 0, 1, 0, ...], dtype=np.uint8)
+fp = np.array([1, 0, 1, 1, 0, 0, 1, 0], dtype=np.uint8)
 sig = mh.from_binary_array(fp)
 print(sig.shape)  # (128,)
 ```
 
-**When to use:**
+**When to use**
 
 - Processing one item at a time (streaming)
 - Querying a new point against existing index
 - Testing and debugging
 
-**Note:** For multiple fingerprints, use `batch_from_binary_array()` instead. It encodes rows in parallel with Numba.
+For multiple fingerprints, use `batch_from_binary_array()` instead. It encodes rows in parallel with Numba.
 
 ---
 
-### `batch_from_sparse_binary_array()`: Sparse Data
+### Sparse Data with `batch_from_sparse_binary_array()`
 
 **For fingerprints stored as lists of "on" indices.**
 
@@ -160,14 +161,14 @@ sparse_fingerprints = [
 signatures = mh.batch_from_sparse_binary_array(sparse_fingerprints)
 ```
 
-**When to use:**
+**When to use**
 
 - Your data is already stored as lists of "on" positions
 - The full 0/1 matrix would be too large to build in memory
 
 Each row must be a list, tuple or array of non-negative integers. Python sets work with `encode()` but not with this method.
 
-**Important:** Sparse and dense representations produce **identical** signatures:
+Sparse and dense representations produce **identical** signatures.
 
 ```python
 # These produce the same signature
@@ -183,7 +184,7 @@ np.testing.assert_array_equal(sig_sparse, sig_dense)  # same signature
 
 ---
 
-### `batch_from_string_array()`: Text Data
+### Text Data with `batch_from_string_array()`
 
 **For text data like words, tokens, or n-grams.**
 
@@ -198,17 +199,17 @@ documents = [
 signatures = mh.batch_from_string_array(documents)
 ```
 
-**When to use:**
+**When to use**
 
 - Text documents (bag-of-words)
 - Chemical SMILES treated as character n-grams
 - Any string-based set data
 
-**Important:** Each string token is first turned into a 63-bit integer with `xxhash64`, and then goes through the same MinHash as the binary methods. Those integers have nothing to do with bit positions, so a string signature can't be compared with a binary one, even when the tokens are `"0"`, `"5"`, `"42"`.
+Each string token is first turned into a 63-bit integer with `xxhash64`, and then goes through the same MinHash as the binary methods. Those integers have nothing to do with bit positions, so a string signature can't be compared with a binary one, even when the tokens are `"0"`, `"5"`, `"42"`.
 
 ---
 
-### `encode()`: Auto-Detection
+### Auto-Detection with `encode()`
 
 **Flexible method that auto-detects input type.**
 
@@ -226,13 +227,13 @@ data = [[1, 2, 3], [2, 3, 4]]
 sigs = mh.encode(data)
 ```
 
-**When to use:**
+**When to use**
 
 - Writing generic code that handles multiple input types
 - Quick prototyping
 - When input type varies at runtime
 
-**Behavior:**
+**Behavior**
 
 - NumPy array → Uses Numba (fast)
 - List of integer sets/lists → Uses the sparse Numba path
@@ -240,9 +241,9 @@ sigs = mh.encode(data)
 
 ---
 
-## WeightedMinHash: For Float Vectors
+## WeightedMinHash for float vectors
 
-When each feature has a weight, such as a count or a TF-IDF score, use `WeightedMinHash`:
+When each feature has a weight, such as a count or a TF-IDF score, use `WeightedMinHash`.
 
 ```python
 from tmap import WeightedMinHash
@@ -263,7 +264,7 @@ sig2 = wmh.from_weight_array(weights[1])
 distance = wmh.get_weighted_distance(sig1, sig2)
 ```
 
-**Key differences from MinHash:**
+**Key differences from MinHash**
 
 1. Requires knowing `dim` at construction time
 2. Every value must be greater than zero; a zero raises `ValueError`
@@ -287,7 +288,7 @@ Controls the tradeoff between accuracy and size.
 | 256 | High | 2 KB | Slower | High precision needed |
 | 512 | Very High | 4 KB | Slowest | `TMAP` default, publication quality |
 
-**Rule of thumb:** Start with 128. Increase only if you need better Jaccard estimation accuracy.
+Start with 128. Increase only if you need better Jaccard estimation accuracy.
 
 ### `seed` - Reproducibility
 
@@ -336,7 +337,7 @@ distance = WeightedMinHash.get_weighted_distance(sig1, sig2)
 
 ### Accuracy vs True Jaccard
 
-MinHash **estimates** Jaccard distance. The estimate improves with more permutations:
+MinHash **estimates** Jaccard distance. The estimate improves with more permutations.
 
 ```python
 # True Jaccard for sets: 1 - |A ∩ B| / |A ∪ B|
@@ -357,7 +358,7 @@ estimated_distance = mh.get_distance(sig1, sig2)
 
 ### 1. Mixing Binary and String Signatures
 
-**Problem:** String tokens are hashed to integer IDs first, so they don't line up with bit positions.
+String tokens are hashed to integer IDs first, so they don't line up with bit positions.
 
 ```python
 # Wrong: these signatures are not comparable
@@ -366,11 +367,11 @@ sig_string = mh.from_string_array(["1", "2", "3"])
 distance = mh.get_distance(sig_binary, sig_string)  # meaningless
 ```
 
-**Solution:** Use the same encoding method for all data you want to compare.
+Use the same encoding method for all data you want to compare.
 
 ### 2. Using Batch Methods for Single Items
 
-**Problem:** Overhead from method dispatch.
+Calling a batch method for a single item adds overhead.
 
 ```python
 # Slow: calling the batch method in a loop
@@ -383,7 +384,7 @@ sigs = mh.batch_from_binary_array(fingerprints)
 
 ### 3. Wrong Shape for from_binary_array
 
-**Problem:** Passing 2D array to single-item method.
+Pass a single row to a single-item method.
 
 ```python
 # Wrong: raises ValueError
@@ -397,7 +398,7 @@ sig = mh.from_binary_array(fp[0])     # For single
 
 ### 4. Weighted MinHash with Zero Values
 
-**Problem:** WeightedMinHash requires strictly positive values.
+WeightedMinHash requires strictly positive values.
 
 ```python
 # Wrong: raises ValueError
@@ -411,7 +412,7 @@ sig = wmh.from_weight_array(weights)
 
 ### 5. Mismatched num_perm
 
-**Problem:** Comparing signatures with different `num_perm`.
+Use the same `num_perm` for the signatures you compare.
 
 ```python
 mh1 = MinHash(num_perm=64)
@@ -445,7 +446,7 @@ fps = fingerprints.astype(np.uint8)   # or bool
 sigs = mh.batch_from_binary_array(fps)
 ```
 
-Other dtypes are converted with `astype(np.uint8)`. That costs a copy, and it truncates: a value of 0.5 becomes 0, so the bit counts as unset. Make sure float input holds only 0.0 and 1.0.
+Other dtypes are converted with `astype(np.uint8)`. That costs a copy, and it truncates fractional values. A value of 0.5 becomes 0, so the bit counts as unset. Make sure float input holds only 0.0 and 1.0.
 
 ### 3. Skip Manual Sparse Conversion
 
