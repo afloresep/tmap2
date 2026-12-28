@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <unordered_map>
 #include <utility>
@@ -174,6 +175,7 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
     grid.cell = std::max(med * 2.0, 1e-9);
     grid.x0 = minX;
     grid.y0 = minY;
+    grid.cells.reserve(static_cast<size_t>(m) * 2);
     grid.ekeys.assign(m, {});
     for (int i = 0; i < m; ++i) {
         grid.insert(i, x[eu[i]], y[eu[i]], x[ev[i]], y[ev[i]]);
@@ -195,6 +197,25 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
     const bool capped = (params.max_angle > 0.0 && params.max_angle < kPi);
     const double angleCap = capped ? params.max_angle : kPi;
 
+    // Precompute valid rotation (cos, sin) pairs once outside the pass loop
+    struct RotAngle {
+        int k;
+        double ct;
+        double st;
+    };
+    std::vector<RotAngle> rotAngles;
+    if (rotate) {
+        rotAngles.reserve(K);
+        for (int k = 0; k < K; ++k) {
+            const double th = kTwoPi * k / K;
+            const double turn = (th > kPi) ? th - kTwoPi : th;
+            if (k > 0 && std::abs(turn) > angleCap) {
+                continue;
+            }
+            rotAngles.push_back({k, std::cos(th), std::sin(th)});
+        }
+    }
+
     std::vector<double> slideFactors;
     if (rotate && params.slide_eps > 0.0) {
         const int ss = std::max(2, params.slide_steps);
@@ -209,33 +230,48 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
     std::vector<long long> stamp(m, -1);
     long long token = 0;
     std::vector<double> tx(n), ty(n), bx(n), by(n);
+    std::vector<int> pe;
 
-    auto probe = [&](const std::vector<int>& pe, const std::vector<double>& qx,
-                         const std::vector<double>& qy) -> long long {
+    auto probe = [&](const std::vector<int>& edges_moved, const std::vector<double>& qx,
+                         const std::vector<double>& qy, long long limit) -> long long {
         long long cnt = 0;
-        for (int i : pe) {
+        for (int i : edges_moved) {
             ++token;
-            const double ax = qx[eu[i]], ay = qy[eu[i]], bxp = qx[ev[i]], byp = qy[ev[i]];
             const int ni0 = eu[i], ni1 = ev[i];
-            grid.forKeys(ax, ay, bxp, byp, [&](long long k) {
-                auto it = grid.cells.find(k);
-                if (it == grid.cells.end()) {
-                    return;
-                }
-                for (int j : it->second) {
-                    if (inMoved[j] || stamp[j] == token) {
+            const double ax = qx[ni0], ay = qy[ni0], bxp = qx[ni1], byp = qy[ni1];
+            const double minx_i = std::min(ax, bxp), maxx_i = std::max(ax, bxp);
+            const double miny_i = std::min(ay, byp), maxy_i = std::max(ay, byp);
+            const int ix0 = grid.cix(minx_i), ix1 = grid.cix(maxx_i);
+            const int iy0 = grid.ciy(miny_i), iy1 = grid.ciy(maxy_i);
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    auto it = grid.cells.find(SegGrid::pack(ix, iy));
+                    if (it == grid.cells.end()) {
                         continue;
                     }
-                    stamp[j] = token;
-                    const int nj0 = eu[j], nj1 = ev[j];
-                    if (ni0 == nj0 || ni0 == nj1 || ni1 == nj0 || ni1 == nj1) {
-                        continue;
-                    }
-                    if (segments_cross(ax, ay, bxp, byp, x[nj0], y[nj0], x[nj1], y[nj1])) {
-                        ++cnt;
+                    for (int j : it->second) {
+                        if (inMoved[j] || stamp[j] == token) {
+                            continue;
+                        }
+                        stamp[j] = token;
+                        const int nj0 = eu[j], nj1 = ev[j];
+                        if (ni0 == nj0 || ni0 == nj1 || ni1 == nj0 || ni1 == nj1) {
+                            continue;
+                        }
+                        const double cx = x[nj0], cy = y[nj0], dx = x[nj1], dy = y[nj1];
+                        if (std::max(cx, dx) < minx_i || std::min(cx, dx) > maxx_i ||
+                            std::max(cy, dy) < miny_i || std::min(cy, dy) > maxy_i) {
+                            continue;
+                        }
+                        if (segments_cross(ax, ay, bxp, byp, cx, cy, dx, dy)) {
+                            ++cnt;
+                            if (cnt > limit) {
+                                return cnt;
+                            }
+                        }
                     }
                 }
-            });
+            }
         }
         return cnt;
     };
@@ -245,7 +281,7 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
         for (int cc : cand) {
             const int a0 = tin[cc], a1 = tout[cc];
             const int par = parent[cc];
-            std::vector<int> pe;
+            pe.clear();
             pe.reserve(a1 - a0 + 1);
             for (int t = a0; t < a1; ++t) {
                 const int v = order[t];
@@ -259,7 +295,7 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
             }
 
             const double px = x[par], py = y[par];
-            const long long xOld = probe(pe, x, y);
+            const long long xOld = probe(pe, x, y, std::numeric_limits<long long>::max());
             if (xOld == 0) {
                 for (int i : pe) {
                     inMoved[i] = 0;
@@ -284,8 +320,12 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
                 }
                 tx[par] = px;
                 ty[par] = py;
-                const long long xr = probe(pe, tx, ty);
-                if (xr < best || (xr == best && have && disp < bestDisp)) {
+                const long long limit = (have && disp < bestDisp) ? best : (best - 1);
+                if (limit < 0) {
+                    return;
+                }
+                const long long xr = probe(pe, tx, ty, limit);
+                if (xr <= limit) {
                     best = xr;
                     bestDisp = disp;
                     have = true;
@@ -311,17 +351,12 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
 
             if (rotate) {
                 const double sx0 = x[cc] - px, sy0 = y[cc] - py;
-                for (int k = 0; k < K; ++k) {
-                    const double th = kTwoPi * k / K;
-                    const double turn = (th > kPi) ? th - kTwoPi : th;
-                    if (k > 0 && std::abs(turn) > angleCap) {
-                        continue;
-                    }
-                    const double ct = std::cos(th), sstn = std::sin(th);
+                for (const auto& ra : rotAngles) {
+                    const double ct = ra.ct, sstn = ra.st;
                     const double rcx = ct * sx0 - sstn * sy0;
                     const double rcy = sstn * sx0 + ct * sy0;
                     for (double s : slideFactors) {
-                        if (k == 0 && s == 1.0) {
+                        if (ra.k == 0 && s == 1.0) {
                             continue;
                         }
                         const double ttx = (s - 1.0) * rcx, tty = (s - 1.0) * rcy;

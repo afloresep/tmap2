@@ -7,10 +7,9 @@ path extraction.
 
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse.csgraph import breadth_first_order
 
 from tmap.graph.types import Tree
 
@@ -59,18 +58,27 @@ def confusion_matrix_from_tree(
     classes : list
         Sorted unique label values (index into cmat rows/columns).
     """
-    labels = np.asarray(labels)
-    classes = sorted(set(labels.tolist()))
-    cls_to_idx = {c: i for i, c in enumerate(classes)}
+    labels_arr = np.asarray(labels)
+    try:
+        unique_vals, inv = np.unique(labels_arr, return_inverse=True)
+        classes = unique_vals.tolist()
+    except TypeError:
+        raw = labels_arr.tolist()
+        classes = sorted(set(raw))
+        cls_to_idx = {c: i for i, c in enumerate(classes)}
+        inv = np.fromiter((cls_to_idx[v] for v in raw), dtype=np.intp, count=len(raw))
+
     n = len(classes)
-    cmat = np.zeros((n, n), dtype=np.int64)
+    if n == 0 or len(tree.edges) == 0:
+        return np.zeros((n, n), dtype=np.int64), classes
 
-    for src, tgt in tree.edges:
-        i = cls_to_idx[labels[src]]
-        j = cls_to_idx[labels[tgt]]
-        cmat[i, j] += 1
-        cmat[j, i] += 1
-
+    src_cls = inv[tree.edges[:, 0]]
+    tgt_cls = inv[tree.edges[:, 1]]
+    total_bins = n * n
+    flat_counts = np.bincount(src_cls * n + tgt_cls, minlength=total_bins) + np.bincount(
+        tgt_cls * n + src_cls, minlength=total_bins
+    )
+    cmat = flat_counts.reshape(n, n).astype(np.int64, copy=False)
     return cmat, classes
 
 
@@ -130,8 +138,8 @@ def node_diversity(
 ) -> NDArray[np.float64]:
     """Per-node diversity from MST edge weights.
 
-    Nodes connected to distant neighbors (high edge weight) are diverse —
-    they sit at transitions between clusters.  Nodes in tight clusters
+    Nodes connected to distant neighbors (high edge weight) are diverse:
+    they sit at transitions between clusters. Nodes in tight clusters
     have low diversity.
 
     Parameters
@@ -151,16 +159,66 @@ def node_diversity(
     if method not in valid:
         raise ValueError(f"method must be one of {sorted(valid)}, got {method!r}")
 
-    diversity = np.zeros(tree.n_nodes, dtype=np.float64)
-    for i in range(tree.n_nodes):
-        weights = [w for _, w in tree._adjacency[i]]
-        if weights:
-            if method == "mean":
-                diversity[i] = float(np.mean(weights))
-            elif method == "max":
-                diversity[i] = float(np.max(weights))
-            else:  # median
-                diversity[i] = float(np.median(weights))
+    n = tree.n_nodes
+    diversity = np.zeros(n, dtype=np.float64)
+    if n == 0 or len(tree.edges) == 0:
+        return diversity
+
+    if method == "mean":
+        src = tree.edges[:, 0]
+        tgt = tree.edges[:, 1]
+        w = tree.weights.astype(np.float64, copy=False)
+        deg = np.bincount(src, minlength=n) + np.bincount(tgt, minlength=n)
+        w_sum = np.bincount(src, weights=w, minlength=n) + np.bincount(tgt, weights=w, minlength=n)
+        nz = deg > 0
+        diversity[nz] = w_sum[nz] / deg[nz]
+        return diversity
+
+    if method == "max":
+        src = tree.edges[:, 0]
+        tgt = tree.edges[:, 1]
+        w = tree.weights.astype(np.float64, copy=False)
+        deg = np.bincount(src, minlength=n) + np.bincount(tgt, minlength=n)
+        out = np.full(n, -np.inf, dtype=np.float64)
+        np.maximum.at(out, src, w)
+        np.maximum.at(out, tgt, w)
+        out[deg == 0] = 0.0
+        return out
+
+    # method == "median": vectorized fast paths for degrees 1, 2, 3 (majority of tree nodes)
+    indptr = tree._indptr
+    w_csr = tree._weights.astype(np.float64, copy=False)
+    deg = np.diff(indptr)
+
+    m1 = deg == 1
+    if np.any(m1):
+        diversity[m1] = w_csr[indptr[:-1][m1]]
+
+    m2 = deg == 2
+    if np.any(m2):
+        p2 = indptr[:-1][m2]
+        diversity[m2] = 0.5 * (w_csr[p2] + w_csr[p2 + 1])
+
+    m3 = deg == 3
+    if np.any(m3):
+        p3 = indptr[:-1][m3]
+        a = w_csr[p3]
+        b = w_csr[p3 + 1]
+        c = w_csr[p3 + 2]
+        diversity[m3] = (
+            (a + b + c) - np.minimum(np.minimum(a, b), c) - np.maximum(np.maximum(a, b), c)
+        )
+
+    high_nodes = np.flatnonzero(deg >= 4)
+    if high_nodes.size > 0:
+        indptr_mv = memoryview(indptr)
+        for i in high_nodes.tolist():
+            s = indptr_mv[i]
+            e = indptr_mv[i + 1]
+            arr = np.sort(w_csr[s:e])
+            k = e - s
+            mid = k >> 1
+            diversity[i] = float(arr[mid]) if (k & 1) else 0.5 * float(arr[mid - 1] + arr[mid])
 
     return diversity
 
@@ -170,10 +228,13 @@ def subtree_purity(
     labels: NDArray,
     min_size: int = 10,
 ) -> NDArray[np.float64]:
-    """Compute label purity for each node's subtree.
+    """Compute label purity for each node's subtree using small-to-large merging.
 
     Purity = (count of most common label) / (subtree size).
     Subtrees smaller than *min_size* get NaN.
+
+    Runs in O(N log N) worst-case time even on deep chains by always merging
+    smaller label-count maps into larger ones and freeing child maps immediately.
 
     Parameters
     ----------
@@ -189,44 +250,84 @@ def subtree_purity(
     NDArray[np.float64]
         Purity per node, shape (n_nodes,). NaN for small subtrees.
     """
-    labels = np.asarray(labels)
+    labels_arr = np.asarray(labels)
     n = tree.n_nodes
-
-    # Build children list from BFS traversal
-    children: list[list[int]] = [[] for _ in range(n)]
-    order: list[int] = []
-    visited = set()
-    queue: deque[int] = deque([tree.root])
-    visited.add(tree.root)
-
-    while queue:
-        node = queue.popleft()
-        order.append(node)
-        for neighbor, _ in tree._adjacency[node]:
-            if neighbor not in visited:
-                visited.add(neighbor)
-                children[node].append(neighbor)
-                queue.append(neighbor)
-
-    # Post-order: accumulate label counts bottom-up
-    # Use a dict per node for label counts
-    label_counts: list[dict] = [{} for _ in range(n)]
-    subtree_sizes = np.ones(n, dtype=np.int64)
-
-    for node in reversed(order):
-        lbl = labels[node]
-        if isinstance(lbl, np.generic):
-            lbl = lbl.item()
-        label_counts[node][lbl] = label_counts[node].get(lbl, 0) + 1
-        for child in children[node]:
-            subtree_sizes[node] += subtree_sizes[child]
-            for k, v in label_counts[child].items():
-                label_counts[node][k] = label_counts[node].get(k, 0) + v
-
     purity = np.full(n, np.nan, dtype=np.float64)
-    for i in range(n):
-        if subtree_sizes[i] >= min_size:
-            max_count = max(label_counts[i].values())
-            purity[i] = max_count / subtree_sizes[i]
+    if n == 0:
+        return purity
+
+    try:
+        _, codes = np.unique(labels_arr, return_inverse=True)
+        codes_list = codes.tolist()
+    except TypeError:
+        raw = labels_arr.tolist()
+        code_map: dict = {}
+        codes_list = []
+        for v in raw:
+            cid = code_map.get(v)
+            if cid is None:
+                cid = len(code_map)
+                code_map[v] = cid
+            codes_list.append(cid)
+
+    if len(tree.edges) == 0:
+        if 1 >= min_size:
+            purity[tree.root] = 1.0
+        return purity
+
+    order, predecessors = breadth_first_order(
+        tree._to_csr_matrix(weighted=False),
+        i_start=tree.root,
+        directed=False,
+        return_predecessors=True,
+    )
+    order_list = order.tolist()
+    pred_list = predecessors.tolist()
+
+    counts: list[dict[int, int] | None] = [None] * n
+    max_cnt = [0] * n
+    sub_size = [1] * n
+
+    # Post-order bottom-up accumulation with small-to-large merging
+    for node in reversed(order_list):
+        c = codes_list[node]
+        d = counts[node]
+        if d is None:
+            d = {c: 1}
+            cur_max = 1
+        else:
+            nv = d.get(c, 0) + 1
+            d[c] = nv
+            cur_max = max_cnt[node]
+            if nv > cur_max:
+                cur_max = nv
+
+        sz = sub_size[node]
+        if sz >= min_size:
+            purity[node] = cur_max / sz
+
+        parent = pred_list[node]
+        if parent >= 0:
+            sub_size[parent] += sz
+            pd = counts[parent]
+            if pd is None:
+                counts[parent] = d
+                max_cnt[parent] = cur_max
+            else:
+                if len(d) > len(pd):
+                    pd, d = d, pd
+                    counts[parent] = pd
+                    p_max = cur_max
+                else:
+                    p_max = max_cnt[parent]
+                for k, v in d.items():
+                    nv = pd.get(k, 0) + v
+                    pd[k] = nv
+                    if nv > p_max:
+                        p_max = nv
+                max_cnt[parent] = p_max
+
+        # Release child dict immediately to keep peak memory small
+        counts[node] = None
 
     return purity

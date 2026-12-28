@@ -516,3 +516,25 @@ class TestTreeDistancesFrom:
         tree = _make_chain_tree(3)
         with pytest.raises(ValueError, match="source"):
             tree.distances_from(-1)
+
+
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
+def test_knn_minimum_undirected_weights():
+    knn = KNNGraph.from_arrays(
+        [[1, 1, 2], [0, 2, -1], [1, 0, 2]],
+        [[5, 2, 9], [1, 4, np.inf], [3, 8, 0]],
+    )
+    tree = tree_from_knn_graph(knn)
+    assert tree.distance(0, 2) == 4
+    assert tree.neighbors(0) == [(1, 1.0)]
+
+
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
+def test_knn_preserves_ogdf_ties_and_layout_order():
+    # The reverse observation lowers (0, 2) to a tie with (0, 1). The
+    # original OGDF layout keeps (0, 2) in its first position, before
+    # the lighter (1, 2), even though Kruskal selects (1, 2) first.
+    knn = KNNGraph.from_arrays([[2, 1], [2, 0], [0, 1]], [[9, 2], [1, 2], [2, 1]])
+    tree = tree_from_knn_graph(knn)
+    np.testing.assert_array_equal(tree.edges, [[0, 2], [1, 2]])
+    np.testing.assert_array_equal(tree.weights, [2, 1])

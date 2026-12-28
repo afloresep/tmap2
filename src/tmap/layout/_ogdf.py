@@ -32,6 +32,7 @@ Placer: Any = None
 ScalingType: Any = None
 UntangleMode: Any = None
 _cpp_layout_from_edge_list: Any = None
+_cpp_layout_from_knn_arrays: Any = None
 
 
 def _load_extension() -> bool:
@@ -45,40 +46,20 @@ def _load_extension() -> bool:
     """
     global _AVAILABLE, _IMPORT_ERROR
     global LayoutConfig, LayoutResult, Merger, Placer, ScalingType, UntangleMode
-    global _cpp_layout_from_edge_list
+    global _cpp_layout_from_edge_list, _cpp_layout_from_knn_arrays
 
     # Try normal import first
     try:
-        from tmap.layout._tmap_ogdf import (  # type: ignore
-            LayoutConfig as _LC,
-        )
-        from tmap.layout._tmap_ogdf import (
-            LayoutResult as _LR,
-        )
-        from tmap.layout._tmap_ogdf import (
-            Merger as _M,
-        )
-        from tmap.layout._tmap_ogdf import (
-            Placer as _P,
-        )
-        from tmap.layout._tmap_ogdf import (
-            ScalingType as _ST,
-        )
-        from tmap.layout._tmap_ogdf import (
-            UntangleMode as _UM,
-        )
-        from tmap.layout._tmap_ogdf import (
-            layout_from_edge_list as _lfel,
-        )
+        from tmap.layout import _tmap_ogdf as _mod  # type: ignore
 
-        # Assign to module-level globals (global declaration above makes this work)
-        LayoutConfig = _LC
-        LayoutResult = _LR
-        Merger = _M
-        Placer = _P
-        ScalingType = _ST
-        UntangleMode = _UM
-        _cpp_layout_from_edge_list = _lfel
+        LayoutConfig = _mod.LayoutConfig
+        LayoutResult = _mod.LayoutResult
+        Merger = _mod.Merger
+        Placer = _mod.Placer
+        ScalingType = _mod.ScalingType
+        UntangleMode = _mod.UntangleMode
+        _cpp_layout_from_edge_list = _mod.layout_from_edge_list
+        _cpp_layout_from_knn_arrays = getattr(_mod, "layout_from_knn_arrays", None)
         _AVAILABLE = True
         return True
     except ImportError as e:
@@ -119,6 +100,7 @@ def _load_extension() -> bool:
         ScalingType = module.ScalingType
         UntangleMode = module.UntangleMode
         _cpp_layout_from_edge_list = module.layout_from_edge_list
+        _cpp_layout_from_knn_arrays = getattr(module, "layout_from_knn_arrays", None)
 
         _AVAILABLE = True
         _IMPORT_ERROR = None
@@ -181,11 +163,35 @@ def layout_from_edge_list(
     result = _cpp_layout_from_edge_list(vertex_count, edges, config, create_mst)
 
     return (
-        np.array(result.x, dtype=np.float32),
-        np.array(result.y, dtype=np.float32),
-        np.array(result.s, dtype=np.uint32),
-        np.array(result.t, dtype=np.uint32),
+        np.asarray(result.x, dtype=np.float32),
+        np.asarray(result.y, dtype=np.float32),
+        np.asarray(result.s, dtype=np.uint32),
+        np.asarray(result.t, dtype=np.uint32),
     )
+
+
+def _layout_from_knn_graph_with_weights(
+    knn: KNNGraph,
+    config: Any | None = None,
+    create_mst: bool = True,
+) -> tuple[
+    NDArray[np.float32],
+    NDArray[np.float32],
+    NDArray[np.uint32],
+    NDArray[np.uint32],
+    NDArray[np.float32],
+]:
+    """Compute 2D layout and original edge weights directly from KNNGraph arrays."""
+    require_ogdf()
+
+    if config is None:
+        if LayoutConfig is None:
+            raise RuntimeError("LayoutConfig is unavailable")
+        config = LayoutConfig()
+
+    if _cpp_layout_from_knn_arrays is None:
+        raise RuntimeError("Rebuild the OGDF extension to enable NumPy k-NN input")
+    return _cpp_layout_from_knn_arrays(knn.indices, knn.distances, config, create_mst)
 
 
 def layout_from_lsh_forest(
@@ -243,18 +249,8 @@ def layout_from_lsh_forest(
     # Build k-NN graph using config parameters
     knn = lsh_forest.get_knn_graph(k=config.k, kc=config.kc)
 
-    # Convert k-NN to edge list
-    edges = _knn_to_edge_list(knn)
-
-    # Call layout with full k-NN graph - OGDF will compute MST
-    result = _cpp_layout_from_edge_list(knn.n_nodes, edges, config, create_mst=create_mst)
-
-    return (
-        np.array(result.x, dtype=np.float32),
-        np.array(result.y, dtype=np.float32),
-        np.array(result.s, dtype=np.uint32),
-        np.array(result.t, dtype=np.uint32),
-    )
+    x, y, s, t, _ = _layout_from_knn_graph_with_weights(knn, config=config, create_mst=create_mst)
+    return x, y, s, t
 
 
 def layout_from_knn_graph(
@@ -291,44 +287,8 @@ def layout_from_knn_graph(
     if _cpp_layout_from_edge_list is None:
         raise RuntimeError("OGDF layout function is unavailable")
 
-    edges = _knn_to_edge_list(knn)
-
-    result = _cpp_layout_from_edge_list(knn.n_nodes, edges, config, create_mst=create_mst)
-
-    return (
-        np.array(result.x, dtype=np.float32),
-        np.array(result.y, dtype=np.float32),
-        np.array(result.s, dtype=np.uint32),
-        np.array(result.t, dtype=np.uint32),
-    )
-
-
-def _knn_to_edge_list(knn: KNNGraph) -> list[tuple[int, int, float]]:
-    """
-    Convert KNNGraph to edge list for OGDF.
-
-    Creates undirected edges from k-NN (which is directed: i -> neighbors[i]).
-    Filters out self-loops and invalid entries.
-    """
-    edge_weights: dict[tuple[int, int], float] = {}
-
-    n = knn.n_nodes
-    k = knn.k
-
-    for i in range(n):
-        for j_idx in range(k):
-            j = int(knn.indices[i, j_idx])
-            dist = float(knn.distances[i, j_idx])
-
-            if j < 0 or j == i or not np.isfinite(dist):
-                continue
-
-            edge_key = (min(i, j), max(i, j))
-            prev = edge_weights.get(edge_key)
-            if prev is None or dist < prev:
-                edge_weights[edge_key] = dist
-
-    return [(src, tgt, weight) for (src, tgt), weight in edge_weights.items()]
+    x, y, s, t, _ = _layout_from_knn_graph_with_weights(knn, config=config, create_mst=create_mst)
+    return x, y, s, t
 
 
 __all__ = [

@@ -4,11 +4,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 // OGDF includes
+#include <ogdf/basic/Array.h>
 #include <ogdf/basic/Graph.h>
 #include <ogdf/basic/GraphAttributes.h>
 #include <ogdf/basic/PreprocessorLayout.h>
@@ -215,17 +219,116 @@ private:
     std::mt19937& rng_;
 };
 
+struct RawEdge {
+    uint32_t u;
+    uint32_t v;
+    float w;
+};
+
+struct DisjointSet {
+    std::vector<uint32_t> parent;
+    std::vector<uint32_t> size;
+
+    explicit DisjointSet(uint32_t n) : parent(n), size(n, 1) {
+        std::iota(parent.begin(), parent.end(), 0u);
+    }
+
+    uint32_t find(uint32_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    }
+
+    bool unite(uint32_t a, uint32_t b) {
+        a = find(a);
+        b = find(b);
+        if (a == b) return false;
+        if (size[a] < size[b]) std::swap(a, b);
+        parent[b] = a;
+        size[a] += size[b];
+        return true;
+    }
+};
+
+// The layout depends on adjacency order. Keep the first occurrence of each
+// undirected pair in input order, even when a later occurrence is cheaper.
+template <typename VisitFn>
+std::vector<RawEdge> deduplicate_undirected_edges(
+    uint32_t vertex_count,
+    VisitFn&& visit_valid_edges,
+    float& out_max_weight
+) {
+    std::vector<size_t> offsets(static_cast<size_t>(vertex_count) + 1, 0);
+    visit_valid_edges([&](uint32_t u, uint32_t, float) { ++offsets[u + 1]; });
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+
+    // Group indices by smaller endpoint without reordering the edges themselves.
+    std::vector<RawEdge> edges;
+    edges.reserve(offsets.back());
+    std::vector<size_t> indices(offsets.back());
+    visit_valid_edges([&](uint32_t u, uint32_t v, float w) {
+        indices[offsets[u]++] = edges.size();
+        edges.push_back({u, v, w});
+    });
+
+    // After scattering, offsets[u] is the end of u's bucket. A previous
+    // bucket's entry for v can be ignored by checking its smaller endpoint.
+    std::vector<size_t> first(vertex_count, edges.size());
+    for (size_t i : indices) {
+        auto& e = edges[i];
+        size_t& pos = first[e.v];
+        if (pos == edges.size() || edges[pos].u != e.u) {
+            pos = i;
+        } else {
+            edges[pos].w = std::min(edges[pos].w, e.w);
+            e.w = -1.0f;  // input weights have already been checked
+        }
+    }
+    edges.erase(std::remove_if(edges.begin(), edges.end(),
+        [](const RawEdge& e) { return e.w < 0.0f; }), edges.end());
+    out_max_weight = 0.0f;
+    for (const auto& e : edges) out_max_weight = std::max(out_max_weight, e.w);
+    return edges;
 }
 
-LayoutResult layout_from_edge_list(
+// Match OGDF's Kruskal tie breaking on a flat array. OGDF deletes rejected
+// edges in place, so the surviving edges must retain their insertion order.
+std::vector<RawEdge> kruskal_mst(uint32_t vertex_count, const std::vector<RawEdge>& edges) {
+    ogdf::Array<ogdf::Prioritized<size_t, float>, std::ptrdiff_t> ranked(edges.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        ranked[i] = {i, edges[i].w};
+    }
+    ranked.quicksort();
+
+    DisjointSet dsu(vertex_count);
+    std::vector<size_t> selected;
+    const size_t max_edges = static_cast<size_t>(vertex_count) - 1;
+    selected.reserve(std::min(edges.size(), max_edges));
+    for (const auto& entry : ranked) {
+        const auto& e = edges[entry.item()];
+        if (dsu.unite(e.u, e.v)) {
+            selected.push_back(entry.item());
+            if (selected.size() == max_edges) break;
+        }
+    }
+    std::sort(selected.begin(), selected.end());
+    std::vector<RawEdge> mst;
+    mst.reserve(selected.size());
+    for (size_t i : selected) mst.push_back(edges[i]);
+    return mst;
+}
+
+LayoutResult layout_from_dedup_edges(
     uint32_t vertex_count,
-    const std::vector<std::tuple<uint32_t, uint32_t, float>>& edges,
+    std::vector<RawEdge> edges,
+    float max_weight,
     const LayoutConfig& config,
     bool create_mst
 ) {
     LayoutResult result;
 
-    // Handle empty/trivial cases
     if (vertex_count == 0) {
         return result;
     }
@@ -235,56 +338,48 @@ LayoutResult layout_from_edge_list(
         return result;
     }
 
-    // Set seed for determinism if requested (default to 0 when deterministic with no seed)
+    if (create_mst && !edges.empty()) {
+        std::vector<RawEdge> mst = kruskal_mst(vertex_count, edges);
+        edges.swap(mst);
+        std::vector<RawEdge>().swap(mst);
+    }
+
+    if (max_weight <= 0.0f) {
+        max_weight = 1.0f;
+    }
+
+    // OGDF uses a process-wide random seed, even with the GIL released.
+    static std::mutex layout_mutex;
+    std::lock_guard<std::mutex> guard(layout_mutex);
     if (config.deterministic) {
         const int seed = static_cast<int>(config.seed.value_or(0u));
         ogdf::setSeed(seed);
     }
 
-    // Build OGDF graph
+    // Build OGDF graph with only the surviving edges (N-1 for MST!)
     ogdf::EdgeWeightedGraph<float> g;
     std::vector<ogdf::node> nodes(vertex_count);
-
     for (uint32_t i = 0; i < vertex_count; i++) {
         nodes[i] = g.newNode();
     }
 
-    // Find max weight for normalization
-    float max_weight = 0.0f;
-    for (const auto& [src, tgt, w] : edges) {
-        if (w > max_weight) max_weight = w;
+    ogdf::EdgeArray<float> orig_weights(g);
+    for (const RawEdge& e : edges) {
+        ogdf::edge ge = g.newEdge(nodes[e.u], nodes[e.v], e.w / max_weight);
+        orig_weights[ge] = e.w;
     }
-    if (max_weight == 0.0f) max_weight = 1.0f;
-
-    // Add edges (normalized, skip negatives)
-    for (const auto& [src, tgt, w] : edges) {
-        if (w >= 0.0f && src < vertex_count && tgt < vertex_count) {
-            g.newEdge(nodes[src], nodes[tgt], w / max_weight);
-        }
-    }
-
-    // Clean graph
-    ogdf::makeLoopFree(g);
-    ogdf::makeParallelFreeUndirected(g);
+    // Free flat edge vector before OGDF layout allocations
+    std::vector<RawEdge>().swap(edges);
 
     // Count connected components
     ogdf::NodeArray<int> component(g);
     int n_components = ogdf::connectedComponents(g, component);
-
-    // Compute MST if requested
-    if (create_mst && g.numberOfEdges() > 0) {
-        ogdf::EdgeArray<float> weights = g.edgeWeights();
-        ogdf::makeMinimumSpanningTree(g, weights);
-    }
 
     // Create GraphAttributes
     ogdf::GraphAttributes ga(g);
     ga.setAllHeight(config.node_size);
     ga.setAllWidth(config.node_size);
 
-    // RNG for the adaptive per-level seeding/frame-rotation and the untangle
-    // post-pass. Seeded from config.seed when given (0 in deterministic mode),
-    // otherwise from the system entropy source.
     const unsigned rng_seed = config.seed.has_value()
         ? config.seed.value()
         : (config.deterministic ? 0u : std::random_device{}());
@@ -294,9 +389,6 @@ LayoutResult layout_from_edge_list(
         : std::max(1u, std::thread::hardware_concurrency());
 
     if (config.adaptive) {
-        // The per-level adaptive layout (tuned default): per-level node sizing via
-        // ns_cap/ns_coef/ns_exp, disc-seeded coarsest level, per-level frame
-        // rotation. Composes with the component splitter just like the mixer did.
         if (n_components > 1) {
             auto* inner = new PerLevelAdaptiveLayout(config, threads, rng);
             auto* csl = new ogdf::ComponentSplitterLayout();
@@ -312,8 +404,6 @@ LayoutResult layout_from_edge_list(
             adaptive.call(ga);
         }
     } else {
-        // Legacy single-shot ModularMultilevelMixer path (backward compatible:
-        // adaptive=false + untangle=false reproduces the original output).
         ogdf::MultilevelGraph mlg(ga);
 
         auto* fme = new ogdf::FastMultipoleEmbedder();
@@ -359,8 +449,6 @@ LayoutResult layout_from_edge_list(
         mlg.exportAttributes(ga);
     }
 
-    // Crossing-reduction post-pass (preserves every tree-edge length; see
-    // untangle.hpp). Operates on the laid-out coordinates before normalization.
     if (config.untangle) {
         UntangleParams up;
         up.rotate = (config.untangle_mode == UntangleMode::Rotate);
@@ -383,7 +471,6 @@ LayoutResult layout_from_edge_list(
         i++;
     }
 
-    // Normalize to [-0.5, 0.5]
     if (!result.x.empty()) {
         float min_x = *std::min_element(result.x.begin(), result.x.end());
         float max_x = *std::max_element(result.x.begin(), result.x.end());
@@ -393,7 +480,6 @@ LayoutResult layout_from_edge_list(
         float diff_x = max_x - min_x;
         float diff_y = max_y - min_y;
 
-        // Avoid division by zero
         if (diff_x < 1e-10f) diff_x = 1.0f;
         if (diff_y < 1e-10f) diff_y = 1.0f;
 
@@ -403,13 +489,97 @@ LayoutResult layout_from_edge_list(
         }
     }
 
-    // Extract edges
+    const size_t n_out_edges = static_cast<size_t>(g.numberOfEdges());
+    result.s.reserve(n_out_edges);
+    result.t.reserve(n_out_edges);
+    result.w.reserve(n_out_edges);
     for (ogdf::edge e : g.edges) {
         result.s.push_back(static_cast<uint32_t>(e->source()->index()));
         result.t.push_back(static_cast<uint32_t>(e->target()->index()));
+        result.w.push_back(orig_weights[e]);
     }
 
     return result;
 }
 
+}  // namespace
+
+LayoutResult layout_from_edge_list(
+    uint32_t vertex_count,
+    const std::vector<std::tuple<uint32_t, uint32_t, float>>& edges,
+    const LayoutConfig& config,
+    bool create_mst
+) {
+    if (vertex_count == 0) {
+        return LayoutResult{};
+    }
+    if (vertex_count == 1) {
+        LayoutResult r;
+        r.x = {0.0f};
+        r.y = {0.0f};
+        return r;
+    }
+
+    float max_weight = 0.0f;
+    auto dedup = deduplicate_undirected_edges(
+        vertex_count,
+        [&](auto&& emit) {
+            for (const auto& [src, tgt, w] : edges) {
+                if (w >= 0.0f && std::isfinite(w) && src < vertex_count && tgt < vertex_count &&
+                    src != tgt) {
+                    const uint32_t u = (src < tgt) ? src : tgt;
+                    const uint32_t v = (src < tgt) ? tgt : src;
+                    emit(u, v, w);
+                }
+            }
+        },
+        max_weight
+    );
+
+    return layout_from_dedup_edges(vertex_count, std::move(dedup), max_weight, config, create_mst);
+}
+
+LayoutResult layout_from_knn_arrays(
+    uint32_t vertex_count,
+    const int32_t* indices,
+    const float* distances,
+    size_t k,
+    const LayoutConfig& config,
+    bool create_mst
+) {
+    if (vertex_count == 0) {
+        return LayoutResult{};
+    }
+    if (vertex_count == 1) {
+        LayoutResult r;
+        r.x = {0.0f};
+        r.y = {0.0f};
+        return r;
+    }
+
+    float max_weight = 0.0f;
+    auto dedup = deduplicate_undirected_edges(
+        vertex_count,
+        [&](auto&& emit) {
+            for (uint32_t i = 0; i < vertex_count; ++i) {
+                const size_t row = static_cast<size_t>(i) * k;
+                for (size_t j_idx = 0; j_idx < k; ++j_idx) {
+                    const int32_t j_raw = indices[row + j_idx];
+                    if (j_raw < 0) continue;
+                    const uint32_t j = static_cast<uint32_t>(j_raw);
+                    if (j >= vertex_count || j == i) continue;
+                    const float w = distances[row + j_idx];
+                    if (w >= 0.0f && std::isfinite(w)) {
+                        const uint32_t u = (i < j) ? i : j;
+                        const uint32_t v = (i < j) ? j : i;
+                        emit(u, v, w);
+                    }
+                }
+            }
+        },
+        max_weight
+    );
+
+    return layout_from_dedup_edges(vertex_count, std::move(dedup), max_weight, config, create_mst);
+}
 }

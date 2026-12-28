@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <tuple>
@@ -102,6 +103,7 @@ struct LayoutResult {
     std::vector<float> y;        // Y coordinates (n_nodes)
     std::vector<uint32_t> s;     // Edge sources (n_edges)
     std::vector<uint32_t> t;     // Edge targets (n_edges)
+    std::vector<float> w;        // Original unnormalized edge weights (n_edges)
 };
 
 // =============================================================================
@@ -122,4 +124,17 @@ LayoutResult layout_from_edge_list(
     bool create_mst = true
 );
 
+/// Compute layout directly from contiguous k-NN (indices, distances) arrays.
+///
+/// Deduplicates undirected edges keeping the minimum finite non-negative weight
+/// per undirected pair, computes the MST directly on flat arrays when
+/// create_mst is true, and lays out the resulting graph with OGDF.
+LayoutResult layout_from_knn_arrays(
+    uint32_t vertex_count,
+    const int32_t* indices,
+    const float* distances,
+    size_t k,
+    const LayoutConfig& config = LayoutConfig{},
+    bool create_mst = true
+);
 }  // namespace tmap

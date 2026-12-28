@@ -28,7 +28,10 @@ import csv
 import importlib.util
 import json
 import logging
+import multiprocessing
+import os
 import re
+import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
@@ -136,9 +139,12 @@ _NUMERIC_FIELDS: frozenset[str] = frozenset({"annotation_score", "length"})
 # ---------------------------------------------------------------------------
 
 
+_VALID_SEQUENCE = re.compile("[" + "".join(sorted(_STANDARD_AA)) + "]+")
+
+
 def _is_valid_sequence(seq: str) -> bool:
     """Check if a sequence contains only standard amino acid characters."""
-    return len(seq) > 0 and all(c in _STANDARD_AA for c in seq)
+    return len(seq) > 0 and _VALID_SEQUENCE.fullmatch(seq) is not None
 
 
 _HYDROPHOBIC_AA = frozenset("AVILMFW")
@@ -149,7 +155,7 @@ _POLAR_AA = frozenset("STNQYC")
 
 
 def _frac_of(seq: str, residue_set: frozenset[str]) -> float:
-    return sum(1 for aa in seq if aa in residue_set) / len(seq)
+    return sum(seq.count(aa) for aa in residue_set) / len(seq)
 
 
 def _aliphatic_index(seq: str) -> float:
@@ -374,11 +380,20 @@ def read_id_list(
     return ids
 
 
-def read_pdb(
+def read_pdb(path: str | Path, chain: str | None = None) -> dict:
+    """Read a PDB file, preserving the original metadata keys."""
+    record = read_structure(path, chain)
+    del record["chains"], record["has_ligand"]
+    return record
+
+
+def read_structure(
     path: str | Path,
     chain: str | None = None,
 ) -> dict:
-    """Extract sequence and structural properties from a PDB file.
+    """Extract sequence and structural properties from a PDB or mmCIF file.
+
+    Includes chain IDs and whether any non-water HETATM was found.
 
     Parses ``ATOM`` records for CA (alpha-carbon) atoms to extract per-residue
     information. B-factor values correspond to pLDDT in AlphaFold structures.
@@ -401,28 +416,33 @@ def read_pdb(
         - ``frac_bfactor_high`` — fraction of residues with B-factor > 90
         - ``frac_bfactor_low`` — fraction of residues with B-factor < 50
     """
-    _require_biopython("read_pdb")
+    _require_biopython("read_structure")
+    from Bio.PDB import MMCIFParser
     from Bio.PDB.PDBParser import PDBParser
 
     path = Path(path)
-    parser = PDBParser(QUIET=True)
+    parser = (MMCIFParser if path.suffix.lower() in {".cif", ".mmcif"} else PDBParser)(QUIET=True)
     structure = parser.get_structure(path.stem, str(path))
 
-    header_id = (parser.get_header().get("idcode") or "").strip().upper()
+    header_id = (structure.header.get("idcode") or "").strip().upper()
     pdb_id = header_id or path.stem
 
     residues: list[str] = []
     bfactors: list[float] = []
 
     # Use first model only (NMR ensembles have many; X-ray has one)
+    chains = []
+    has_ligand = False
     model = next(iter(structure), None)
     if model is not None:
         for chain_obj in model:
             if chain is not None and chain_obj.id != chain:
                 continue
+            chains.append(chain_obj.id)
             for residue in chain_obj:
                 # Skip HETATM (residue.id[0] is " " for ATOM, "H_..." or "W" otherwise)
                 if residue.id[0] != " ":
+                    has_ligand |= residue.id[0].startswith("H_")
                     continue
                 aa = _AA3_TO_1.get(residue.get_resname())
                 if aa is None:
@@ -435,22 +455,14 @@ def read_pdb(
     sequence = "".join(residues)
     length = len(residues)
 
-    if length == 0:
-        return {
-            "id": pdb_id,
-            "sequence": "",
-            "length": 0,
-            "mean_bfactor": float("nan"),
-            "frac_bfactor_high": float("nan"),
-            "frac_bfactor_low": float("nan"),
-        }
-
     bf = np.array(bfactors, dtype=np.float64)
     valid = ~np.isnan(bf)
     n_valid = int(valid.sum())
 
     return {
         "id": pdb_id,
+        "chains": chains,
+        "has_ligand": has_ligand,
         "sequence": sequence,
         "length": length,
         "mean_bfactor": float(np.nanmean(bf)) if n_valid else float("nan"),
@@ -486,36 +498,34 @@ def read_pdb_dir(
         ``frac_bfactor_low``, ``length``. Compatible with
         :meth:`~tmap.visualization.TmapViz.add_metadata`.
     """
-    directory = Path(directory)
-    files = sorted(directory.glob(pattern))
+    return _read_files(sorted(Path(directory).glob(pattern)), chain, False)
 
-    ids: list[str] = []
-    sequences: list[str] = []
-    lengths: list[float] = []
-    mean_bf: list[float] = []
-    frac_high: list[float] = []
-    frac_low: list[float] = []
 
-    for f in files:
-        entry = read_pdb(f, chain=chain)
-        ids.append(entry["id"])
-        sequences.append(entry["sequence"])
-        lengths.append(float(entry["length"]))
-        mean_bf.append(entry["mean_bfactor"])
-        frac_high.append(entry["frac_bfactor_high"])
-        frac_low.append(entry["frac_bfactor_low"])
+def _structure_files(directory):
+    return sorted(
+        p
+        for p in Path(directory).iterdir()
+        if p.is_file() and p.suffix.lower() in {".pdb", ".cif", ".mmcif"}
+    )
 
+
+def read_structure_dir(directory: str | Path, chain: str | None = None):
+    """Return IDs, sequences and metadata in sorted filename order (first model)."""
+    return _read_files(_structure_files(directory), chain, True)
+
+
+def _read_files(files, chain, include_metadata):
+    rows = [read_structure(path, chain) for path in files]
     props = {
-        "length": np.array(lengths, dtype=np.float64),
-        "mean_bfactor": np.array(mean_bf, dtype=np.float64),
-        "frac_bfactor_high": np.array(frac_high, dtype=np.float64),
-        "frac_bfactor_low": np.array(frac_low, dtype=np.float64),
+        key: np.asarray([row[key] for row in rows], dtype=np.float64)
+        for key in ("length", "mean_bfactor", "frac_bfactor_high", "frac_bfactor_low")
     }
+    if include_metadata:
+        props["chains"] = np.asarray([",".join(row["chains"]) for row in rows], dtype=str)
+        props["has_ligand"] = np.asarray([row["has_ligand"] for row in rows], dtype=bool)
+    return [r["id"] for r in rows], [r["sequence"] for r in rows], props
 
-    return ids, sequences, props
 
-
-# PUblic API
 def parse_alignment(
     path: str | Path,
     k: int = 20,
@@ -639,6 +649,8 @@ def parse_alignment(
 def sequence_properties(
     sequences: Sequence[str],
     properties: list[str] | None = None,
+    *,
+    n_workers: int | None = None,
 ) -> dict[str, NDArray[np.float64]]:
     """Compute physicochemical properties from amino acid sequences.
 
@@ -646,6 +658,8 @@ def sequence_properties(
     ----------
     sequences : list[str]
         Amino acid sequences using standard single-letter codes.
+    n_workers : int or None
+        Use 1 for serial execution. Large ProtParam batches use up to 8 processes.
     properties : list[str] or None
         Which properties to compute. Defaults to all in
         ``AVAILABLE_SEQUENCE_PROPERTIES``. Options: ``'length'``,
@@ -675,6 +689,27 @@ def sequence_properties(
         return {k: np.empty(0, dtype=np.float64) for k in properties}
 
     needs_protparam = any(p in _PROTPARAM_SEQUENCE_PROPERTIES for p in properties)
+    if n_workers is None:
+        main = getattr(sys.modules["__main__"], "__file__", "")
+        parallel = (
+            needs_protparam
+            and n >= 5000
+            and main
+            and Path(main).is_file()
+            and not multiprocessing.current_process().daemon
+            and multiprocessing.current_process().name == "MainProcess"
+        )
+        n_workers = min(os.cpu_count() or 1, 8) if parallel else 1
+    if n_workers > 1:
+        from functools import partial
+
+        worker = partial(sequence_properties, properties=properties, n_workers=1)
+        size = (n + n_workers - 1) // n_workers
+        chunks = [sequences[i : i + size] for i in range(0, n, size)]
+        with multiprocessing.get_context("spawn").Pool(len(chunks)) as pool:
+            parts = pool.map(worker, chunks)
+        return {key: np.concatenate([part[key] for part in parts]) for key in properties}
+
     ProteinAnalysis = None
     if needs_protparam:
         _require_biopython("sequence_properties")

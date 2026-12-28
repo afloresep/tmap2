@@ -11,32 +11,40 @@ from tmap.graph.types import Tree
 from tmap.index.types import KNNGraph
 
 
-def _edge_weights_from_knn(knn: KNNGraph) -> dict[tuple[int, int], float]:
-    """Return the minimum observed weight for each undirected k-NN edge."""
-    edge_weights: dict[tuple[int, int], float] = {}
+def _lookup_edge_weights_from_knn(
+    knn: KNNGraph,
+    s: NDArray[np.int32] | NDArray[np.uint32],
+    t: NDArray[np.int32] | NDArray[np.uint32],
+) -> NDArray[np.float32]:
+    """Vectorized O(m * k) lookup of minimum undirected k-NN weights for MST edges."""
+    m = len(s)
+    weights = np.ones(m, dtype=np.float32)
+    if m == 0 or knn.k == 0:
+        return weights
 
-    for i in range(knn.n_nodes):
-        for j_idx in range(knn.k):
-            j = int(knn.indices[i, j_idx])
-            if j < 0 or j == i:
-                continue
+    indices = knn.indices
+    distances = knn.distances
+    # Process in chunks to keep temporary memory bounded (< 16 MB even for large k)
+    chunk_size = 65_536
+    for start in range(0, m, chunk_size):
+        end = min(start + chunk_size, m)
+        s_chunk = s[start:end].astype(np.intp, copy=False)
+        t_chunk = t[start:end].astype(np.intp, copy=False)
 
-            weight = float(knn.distances[i, j_idx])
-            if not np.isfinite(weight):
-                continue
+        d_st = np.where(indices[s_chunk] == t_chunk[:, None], distances[s_chunk], np.inf)
+        d_ts = np.where(indices[t_chunk] == s_chunk[:, None], distances[t_chunk], np.inf)
+        w_min = np.minimum(np.min(d_st, axis=1), np.min(d_ts, axis=1))
+        finite = np.isfinite(w_min)
+        weights[start:end] = np.where(finite, w_min, 1.0).astype(np.float32, copy=False)
 
-            key = (min(i, j), max(i, j))
-            prev = edge_weights.get(key)
-            if prev is None or weight < prev:
-                edge_weights[key] = weight
-
-    return edge_weights
+    return weights
 
 
 def _tree_from_ogdf_edges(
     knn: KNNGraph,
     s: NDArray[np.uint32],
     t: NDArray[np.uint32],
+    weights: NDArray[np.float32] | None = None,
 ) -> Tree:
     """Build a Tree from OGDF MST edge topology and original k-NN weights."""
     if len(s) == 0:
@@ -47,36 +55,28 @@ def _tree_from_ogdf_edges(
             root=0,
         )
 
-    edges = np.column_stack(
-        [
-            s.astype(np.int32, copy=False),
-            t.astype(np.int32, copy=False),
-        ]
-    )
+    s_i32 = s.astype(np.int32, copy=False)
+    t_i32 = t.astype(np.int32, copy=False)
+    edges = np.column_stack([s_i32, t_i32])
 
-    edge_weights = _edge_weights_from_knn(knn)
-    weights = np.ones(len(edges), dtype=np.float32)
-    for idx, (src, tgt) in enumerate(edges):
-        key = (min(int(src), int(tgt)), max(int(src), int(tgt)))
-        weight = edge_weights.get(key)
-        if weight is not None:
-            weights[idx] = np.float32(weight)
+    if weights is not None and len(weights) == len(edges):
+        edge_weights = np.asarray(weights, dtype=np.float32)
+    else:
+        edge_weights = _lookup_edge_weights_from_knn(knn, s_i32, t_i32)
 
-    degree = np.zeros(knn.n_nodes, dtype=np.int32)
-    np.add.at(degree, edges[:, 0], 1)
-    np.add.at(degree, edges[:, 1], 1)
+    degree = np.bincount(s_i32, minlength=knn.n_nodes) + np.bincount(t_i32, minlength=knn.n_nodes)
 
     return Tree(
         n_nodes=knn.n_nodes,
         edges=edges,
-        weights=weights,
+        weights=edge_weights,
         root=int(np.argmax(degree)),
     )
 
 
 def tree_from_knn_graph(knn: KNNGraph, config: Any | None = None) -> Tree:
     """Compute a Tree from a KNNGraph using OGDF's MST path."""
-    from tmap.layout._ogdf import LayoutConfig, layout_from_knn_graph
+    from tmap.layout._ogdf import LayoutConfig, _layout_from_knn_graph_with_weights
 
     if config is None and LayoutConfig is not None:
         config = LayoutConfig()
@@ -88,5 +88,5 @@ def tree_from_knn_graph(knn: KNNGraph, config: Any | None = None) -> Tree:
         config.adaptive = False
         config.untangle = False
 
-    _, _, s, t = layout_from_knn_graph(knn, config=config, create_mst=True)
-    return _tree_from_ogdf_edges(knn, s, t)
+    _, _, s, t, w = _layout_from_knn_graph_with_weights(knn, config=config, create_mst=True)
+    return _tree_from_ogdf_edges(knn, s, t, weights=w)

@@ -18,6 +18,8 @@ from tmap.utils.proteins import (
     read_pdb,
     read_pdb_dir,
     read_protein_csv,
+    read_structure,
+    read_structure_dir,
     sequence_properties,
 )
 from tmap.utils.singlecell import (
@@ -48,6 +50,8 @@ __all__ = [
     "read_id_list",
     "read_pdb",
     "read_pdb_dir",
+    "read_structure",
+    "read_structure_dir",
     "read_protein_csv",
     "sample_obs_indices",
     "sequence_properties",

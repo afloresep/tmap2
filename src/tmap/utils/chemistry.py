@@ -9,19 +9,13 @@ import logging
 import multiprocessing
 import os
 import sys
+from functools import partial
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 logger = logging.getLogger(__name__)
-
-# default params (set via worker initializers for multiprocessing)
-_FP_RADIUS: int = 2
-_FP_NBITS: int = 1024
-_DRFP_PARAMS: dict[str, Any] = {}
-_MHFP_PARAMS: dict[str, Any] = {}
-_PROP_NAMES: list[str] = []
 
 AVAILABLE_PROPERTIES: list[str] = [
     "mw",
@@ -49,53 +43,25 @@ AVAILABLE_REACTION_PROPERTIES: list[str] = [
 ]
 
 
-def _init_fp_worker(radius: int, n_bits: int) -> None:
-    global _FP_RADIUS, _FP_NBITS
-    _FP_RADIUS = radius
-    _FP_NBITS = n_bits
-
-
-def _init_drfp_worker(n_folded_length: int, radius: int, min_radius: int, rings: bool) -> None:
-    global _DRFP_PARAMS
-    _DRFP_PARAMS = {
-        "n_folded_length": n_folded_length,
-        "radius": radius,
-        "min_radius": min_radius,
-        "rings": rings,
-    }
-
-
-def _init_mhfp_worker(
-    length: int,
-    radius: int,
-    rings: bool,
-    kekulize: bool,
-    sanitize: bool,
-) -> None:
-    global _MHFP_PARAMS
-    _MHFP_PARAMS = {
-        "length": length,
-        "radius": radius,
-        "rings": rings,
-        "kekulize": kekulize,
-        "sanitize": sanitize,
-    }
-
-
-def _init_props_worker(prop_names: list[str]) -> None:
-    global _PROP_NAMES
-    _PROP_NAMES = prop_names
+def _run_batches(fn, chunks, n_workers, **kwargs):
+    worker = partial(fn, **kwargs)
+    if n_workers == 1:
+        return [worker(chunks[0])]
+    with _get_mp_context().Pool(n_workers) as pool:
+        return pool.map(worker, chunks)
 
 
 # Fingerprint batch functions (called inside Pool workers)
 
 
-def _morgan_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+def _morgan_fp_batch(
+    smiles_batch: list[str], *, radius: int, n_bits: int
+) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
     """Process a batch of SMILES, return the fingerprints plus one True/False flag per input."""
     from rdkit import Chem
     from rdkit.Chem import rdFingerprintGenerator
 
-    gen = rdFingerprintGenerator.GetMorganGenerator(radius=_FP_RADIUS, fpSize=_FP_NBITS)
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
     fps = []
     valid = np.zeros(len(smiles_batch), dtype=bool)
     for i, smi in enumerate(smiles_batch):
@@ -107,7 +73,7 @@ def _morgan_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArra
             valid[i] = True
     if fps:
         return np.stack(fps), valid
-    return np.empty((0, _FP_NBITS), dtype=np.uint8), valid
+    return np.empty((0, n_bits), dtype=np.uint8), valid
 
 
 def _mqn_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.int16], NDArray[np.bool_]]:
@@ -151,20 +117,24 @@ def _mxfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.int64], NDArray[
     return np.empty((0, 217), dtype=np.int64), valid
 
 
-def _drfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+def _drfp_fp_batch(
+    smiles_batch: list[str], **params
+) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
     """Process a batch of reaction SMILES, return DRFP fingerprints plus one flag per input."""
     from drfp import DrfpEncoder
 
     valid = np.array([bool(smi) for smi in smiles_batch], dtype=bool)
     clean = [smi for smi in smiles_batch if smi]
     if not clean:
-        n_bits = _DRFP_PARAMS.get("n_folded_length", 2048)
+        n_bits = params.get("n_folded_length", 2048)
         return np.empty((0, n_bits), dtype=np.uint8), valid
-    fps_list = DrfpEncoder.encode(clean, **_DRFP_PARAMS)
+    fps_list = DrfpEncoder.encode(clean, **params)
     return np.array(fps_list, dtype=np.uint8), valid
 
 
-def _mhfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+def _mhfp_fp_batch(
+    smiles_batch: list[str], **params
+) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
     """Process a batch of SMILES, return SECFP fingerprints plus one flag per input.
 
     SECFP is MHFP's folded binary variant: a uint8 {0,1} vector suitable
@@ -174,7 +144,7 @@ def _mhfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[
     from rdkit import Chem
 
     encoder = MHFPEncoder()
-    length = _MHFP_PARAMS.get("length", 2048)
+    length = params.get("length", 2048)
     fps: list[NDArray[np.uint8]] = []
     valid = np.zeros(len(smiles_batch), dtype=bool)
     for i, smi in enumerate(smiles_batch):
@@ -186,10 +156,10 @@ def _mhfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[
         fp = encoder.secfp_from_smiles(
             smi,
             length=length,
-            radius=_MHFP_PARAMS.get("radius", 3),
-            rings=_MHFP_PARAMS.get("rings", True),
-            kekulize=_MHFP_PARAMS.get("kekulize", True),
-            sanitize=_MHFP_PARAMS.get("sanitize", False),
+            radius=params.get("radius", 3),
+            rings=params.get("rings", True),
+            kekulize=params.get("kekulize", True),
+            sanitize=params.get("sanitize", False),
         )
         if fp is not None:
             fps.append(np.asarray(fp, dtype=np.uint8))
@@ -202,7 +172,7 @@ def _mhfp_fp_batch(smiles_batch: list[str]) -> tuple[NDArray[np.uint8], NDArray[
 # Property batch functions (called inside Pool workers)
 
 
-def _mol_props_batch(smiles_batch: list[str]) -> NDArray[np.float64]:
+def _mol_props_batch(smiles_batch: list[str], *, props: list[str]) -> NDArray[np.float64]:
     """Process a batch, return (len(batch), n_props) array. Invalid rows are NaN."""
     from rdkit import Chem
     from rdkit.Chem import QED, Descriptors, rdMolDescriptors
@@ -223,7 +193,6 @@ def _mol_props_batch(smiles_batch: list[str]) -> NDArray[np.float64]:
         "qed": lambda mol: QED.qed(mol),
     }
 
-    props = _PROP_NAMES
     out = np.full((len(smiles_batch), len(props)), np.nan, dtype=np.float64)
     for i, smi in enumerate(smiles_batch):
         if not smi:
@@ -235,12 +204,11 @@ def _mol_props_batch(smiles_batch: list[str]) -> NDArray[np.float64]:
     return out
 
 
-def _rxn_props_batch(rxn_smiles_batch: list[str]) -> NDArray[np.float64]:
+def _rxn_props_batch(rxn_smiles_batch: list[str], *, props: list[str]) -> NDArray[np.float64]:
     """Process a batch of reaction SMILES, return (len(batch), n_props) array."""
     from rdkit import Chem
     from rdkit.Chem import Descriptors, rdMolDescriptors
 
-    props = _PROP_NAMES
     out = np.full((len(rxn_smiles_batch), len(props)), np.nan, dtype=np.float64)
 
     for i, rxn in enumerate(rxn_smiles_batch):
@@ -413,7 +381,7 @@ def fingerprints_from_smiles(
           kwargs: ``n_folded_length=2048``, ``radius=3``,
           ``min_radius=0``, ``rings=True``.
     n_workers : int or None
-        Number of parallel workers. Defaults to ``min(cpu_count, 12)``.
+        Number of parallel workers. Defaults to one below 1000 inputs, otherwise up to 12.
     return_valid : bool, default False
         If True, also return one True/False flag per input SMILES saying
         whether it produced a fingerprint. Use it to line the fingerprints
@@ -474,8 +442,18 @@ def fingerprints_from_smiles(
         empty = np.empty((0, ncols), dtype=dt)
         return (empty, np.zeros(0, dtype=bool)) if return_valid else empty
 
+    # Identical SMILES have identical Morgan bits. Expand only valid rows
+    # after computing the unique strings, preserving original input order.
+    inverse = None
+    if fp_type == "morgan" and n >= 1000:
+        unique = list(dict.fromkeys(smiles))
+        if len(unique) < n:
+            positions = {key: i for i, key in enumerate(unique)}
+            inverse = np.fromiter(map(positions.__getitem__, smiles), np.intp, n)
+            smiles, n = unique, len(unique)
+
     if n_workers is None:
-        n_workers = _default_n_workers()
+        n_workers = 1 if n < 1000 else _default_n_workers()
     n_workers = min(n_workers, n)
 
     # MAP4 has built-in parallelization via calculate_many()
@@ -485,22 +463,20 @@ def fingerprints_from_smiles(
         return (fps, valid) if return_valid else fps
 
     # All other fingerprints use our Pool wrapper
-    ctx = _get_mp_context()
     chunks = _split_into_chunks(smiles, n_workers)
 
     if fp_type == "morgan":
         radius = kwargs.get("radius", 2)
         n_bits = kwargs.get("n_bits", 2048)
-        with ctx.Pool(n_workers, initializer=_init_fp_worker, initargs=(radius, n_bits)) as pool:
-            batch_results = pool.map(_morgan_fp_batch, chunks)
+        batch_results = _run_batches(
+            _morgan_fp_batch, chunks, n_workers, radius=radius, n_bits=n_bits
+        )
     elif fp_type == "mqn":
-        with ctx.Pool(n_workers) as pool:
-            batch_results = pool.map(_mqn_fp_batch, chunks)
+        batch_results = _run_batches(_mqn_fp_batch, chunks, n_workers)
     elif fp_type == "mxfp":
         if importlib.util.find_spec("mxfp") is None:
             raise ImportError("mxfp is required for fp_type='mxfp'. Install with: pip install mxfp")
-        with ctx.Pool(n_workers) as pool:
-            batch_results = pool.map(_mxfp_fp_batch, chunks)
+        batch_results = _run_batches(_mxfp_fp_batch, chunks, n_workers)
     elif fp_type == "drfp":
         if importlib.util.find_spec("drfp") is None:
             raise ImportError("drfp is required for fp_type='drfp'. Install with: pip install drfp")
@@ -508,28 +484,28 @@ def fingerprints_from_smiles(
         drfp_radius = kwargs.get("radius", 3)
         min_radius = kwargs.get("min_radius", 0)
         rings = kwargs.get("rings", True)
-        with ctx.Pool(
+        batch_results = _run_batches(
+            _drfp_fp_batch,
+            chunks,
             n_workers,
-            initializer=_init_drfp_worker,
-            initargs=(n_folded_length, drfp_radius, min_radius, rings),
-        ) as pool:
-            batch_results = pool.map(_drfp_fp_batch, chunks)
+            n_folded_length=n_folded_length,
+            radius=drfp_radius,
+            min_radius=min_radius,
+            rings=rings,
+        )
     elif fp_type == "mhfp":
         if importlib.util.find_spec("mhfp") is None:
             raise ImportError("mhfp is required for fp_type='mhfp'. Install with: pip install mhfp")
-        mhfp_args = (
-            kwargs.get("length", 2048),
-            kwargs.get("radius", 3),
-            kwargs.get("rings", True),
-            kwargs.get("kekulize", True),
-            kwargs.get("sanitize", False),
-        )
-        with ctx.Pool(
+        batch_results = _run_batches(
+            _mhfp_fp_batch,
+            chunks,
             n_workers,
-            initializer=_init_mhfp_worker,
-            initargs=mhfp_args,
-        ) as pool:
-            batch_results = pool.map(_mhfp_fp_batch, chunks)
+            length=kwargs.get("length", 2048),
+            radius=kwargs.get("radius", 3),
+            rings=kwargs.get("rings", True),
+            kekulize=kwargs.get("kekulize", True),
+            sanitize=kwargs.get("sanitize", False),
+        )
     else:
         raise ValueError(
             f"Unsupported fp_type={fp_type!r}. "
@@ -542,6 +518,10 @@ def fingerprints_from_smiles(
     # in without changing anything.
     fps = np.concatenate([arr for arr, _ in batch_results])
     valid = np.concatenate([mask for _, mask in batch_results])
+    if inverse is not None:
+        rows = np.cumsum(valid) - 1
+        valid = valid[inverse]
+        fps = fps[rows[inverse[valid]]]
 
     _warn_dropped(valid)
     return (fps, valid) if return_valid else fps
@@ -585,7 +565,7 @@ def murcko_scaffolds(
     smiles : list[str]
         Input SMILES strings.
     n_workers : int or None
-        Number of parallel workers. Defaults to ``min(cpu_count, 12)``.
+        Number of parallel workers. Defaults to one below 1000 inputs, otherwise up to 12.
 
     Returns
     -------
@@ -597,14 +577,12 @@ def murcko_scaffolds(
         return np.empty(0, dtype=object)
 
     if n_workers is None:
-        n_workers = _default_n_workers()
+        n_workers = 1 if n < 1000 else _default_n_workers()
     n_workers = min(n_workers, n)
 
-    ctx = _get_mp_context()
     chunks = _split_into_chunks(smiles, n_workers)
 
-    with ctx.Pool(n_workers) as pool:
-        batch_results = pool.map(_scaffolds_batch, chunks)
+    batch_results = _run_batches(_scaffolds_batch, chunks, n_workers)
 
     flat: list[str] = []
     for batch in batch_results:
@@ -639,7 +617,7 @@ def molecular_properties(
         ``'fraction_csp3'``, ``'n_aromatic_rings'``,
         ``'n_heteroatoms'``, ``'formal_charge'``.
     n_workers : int or None
-        Number of parallel workers. Defaults to ``min(cpu_count, 12)``.
+        Number of parallel workers. Defaults to one below 1000 inputs, otherwise up to 12.
 
     Returns
     -------
@@ -659,14 +637,12 @@ def molecular_properties(
         return {p: np.empty(0, dtype=np.float64) for p in properties}
 
     if n_workers is None:
-        n_workers = _default_n_workers()
+        n_workers = 1 if n < 1000 else _default_n_workers()
     n_workers = min(n_workers, n)
 
-    ctx = _get_mp_context()
     chunks = _split_into_chunks(smiles, n_workers)
 
-    with ctx.Pool(n_workers, initializer=_init_props_worker, initargs=(properties,)) as pool:
-        batch_results = pool.map(_mol_props_batch, chunks)
+    batch_results = _run_batches(_mol_props_batch, chunks, n_workers, props=properties)
 
     props = np.concatenate(batch_results)  # (n, len(properties))
     print(f"  [Props] {n:,} done, {np.isnan(props[:, 0]).sum():,} invalid")
@@ -704,7 +680,7 @@ def reaction_properties(
         - ``'atom_economy'`` -- product MW / reactant MW * 100.
         - ``'delta_logp'`` -- change in lipophilicity.
     n_workers : int or None
-        Number of parallel workers. Defaults to ``min(cpu_count, 12)``.
+        Number of parallel workers. Defaults to one below 1000 inputs, otherwise up to 12.
 
     Returns
     -------
@@ -735,14 +711,12 @@ def reaction_properties(
         return {p: np.empty(0, dtype=np.float64) for p in properties}
 
     if n_workers is None:
-        n_workers = _default_n_workers()
+        n_workers = 1 if n < 1000 else _default_n_workers()
     n_workers = min(n_workers, n)
 
-    ctx = _get_mp_context()
     chunks = _split_into_chunks(rxn_smiles, n_workers)
 
-    with ctx.Pool(n_workers, initializer=_init_props_worker, initargs=(properties,)) as pool:
-        batch_results = pool.map(_rxn_props_batch, chunks)
+    batch_results = _run_batches(_rxn_props_batch, chunks, n_workers, props=properties)
 
     props = np.concatenate(batch_results)  # (n, len(properties))
     n_invalid = np.isnan(props[:, 0]).sum()
