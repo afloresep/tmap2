@@ -62,3 +62,12 @@ def test_repeated_smiles_keep_mask_and_order():
     fps, valid = tmap.fingerprints_from_smiles(data * 250, return_valid=True)
     np.testing.assert_array_equal(valid, np.tile([True, False, True, True], 250))
     np.testing.assert_array_equal(fps, np.tile(tmap.fingerprints_from_smiles(data), (250, 1)))
+
+
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
+def test_scalar_parquet_column_is_a_one_feature_matrix(tmp_path):
+    pytest.importorskip("pyarrow")
+    path = tmp_path / "values.parquet"
+    pd.DataFrame({"x": [1.0, 2.0, 3.0]}).to_parquet(path)
+    model, _ = tmap.from_embeddings(path, metric="euclidean")
+    assert model.embedding_.shape == (3, 2)

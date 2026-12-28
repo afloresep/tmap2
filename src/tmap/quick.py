@@ -19,7 +19,7 @@ def _matrix(data):
         path = Path(data)
         if path.suffix.lower() == ".parquet":
             data = pd.read_parquet(path)
-            if data.shape[1] == 1:
+            if data.shape[1] == 1 and not data.empty and pd.api.types.is_list_like(data.iat[0, 0]):
                 data = np.stack(data.iloc[:, 0])
         else:
             data = np.load(path, allow_pickle=False)

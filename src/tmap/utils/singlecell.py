@@ -259,8 +259,12 @@ def sample_obs_indices(
         return np.arange(len(groups_arr), dtype=np.int64)
 
     unique, counts = np.unique(groups_arr, return_counts=True)
-    quotas = _group_quotas(counts.astype(np.int64), max_items, mode)
     rng = np.random.default_rng(seed)
+    if mode == "proportional" and max_items < len(unique):
+        # Sampling rows preserves group proportions in expectation when
+        # the budget cannot cover every group.
+        return np.sort(rng.choice(len(groups_arr), size=max_items, replace=False))
+    quotas = _group_quotas(counts.astype(np.int64), max_items, mode)
 
     keep_parts: list[np.ndarray] = []
     for group, quota in zip(unique, quotas, strict=True):

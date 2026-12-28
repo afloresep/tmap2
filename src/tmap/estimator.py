@@ -199,6 +199,8 @@ class TMAP:
 
         if knn_graph is not None:
             knn = knn_graph
+            self._index = None
+            self._jaccard_mode = None
             self._lsh_forest = None
             self._n_features = None
         elif self.metric == "jaccard":
@@ -315,6 +317,8 @@ class TMAP:
                 )
         else:
             connected = knn
+            self._n_components = None
+            self._n_bridges = 0
         self._connected_graph = connected
 
         require_ogdf()
@@ -758,7 +762,7 @@ class TMAP:
         Returns ``(indices, distances, m)`` where shapes are ``(m, k)``.
 
         When ``update_state`` is ``True`` this method performs any side effects
-        needed for incremental insertion (currently only Jaccard LSH updates).
+        needed to update the fitted index for incremental insertion.
         """
         k = self.n_neighbors
         _empty = (
