@@ -5,7 +5,7 @@
 
 # TMAP2
 
-TMAP2 maps chemical space and protein embeddings as trees. Follow a branch to compare similar molecules or proteins, or pick two points to see every step between them.
+TMAP2 maps molecules, protein structures and embeddings as trees. Follow a branch to compare similar molecules or proteins, or pick two points to see every step between them.
 
 [Chemical space](https://tmap2.gdb.tools/demos/enamine-cluster.html) · [Protein structures](https://tmap2.gdb.tools/demos/protein-function-3d.html) · [Installation](#installation) · [Documentation](https://tmap2.gdb.tools/docs/overview/) · [API reference](https://tmap2.gdb.tools/api-reference/) · [Notebooks](#notebooks)
 
@@ -91,7 +91,9 @@ run to download weights, or pass a local `model=` directory. The limit is
 1,022 residues per sequence. FASTA alone has no coordinates for 3D comparison.
 With `tmap2[proteins,esm]`, ESM-2 can use observed residues from structures.
 
-For poses of a single Boltz input, install `tmap2[proteins]`. Use **PAE & scores** to inspect the predicted aligned error for a pair of tokens when the Boltz PAE file is present. TMAP fits each
+For poses of a single Boltz input, install `tmap2[proteins]`. Use **PAE & scores**
+to inspect the predicted aligned error for a pair of tokens when the Boltz PAE
+file is present. TMAP fits each
 model to the first using the selected chain's Cα atoms (default first protein
 chain). Distances measure RMS displacement in Å of the remaining Cα and
 non-water hetero heavy atoms, or the fitted Cα for a monomer. Atom IDs must match.
@@ -189,9 +191,9 @@ python examples/chemistry/molecules_tmap.py --nrows 3000
 
 Open `examples/cluster_65053.html` to inspect the result. Keep parallel chemistry and protein calls inside the main guard when running a script.
 
-## Map builders and command line on master
+## Map builders and command line
 
-The [source installation](#development) includes three shortcuts and the `tmap build` command. PyPI 0.3.1 predates these additions.
+TMAP2 0.4.0 includes three map builders and the `tmap build` command.
 
 ```python
 import tmap
