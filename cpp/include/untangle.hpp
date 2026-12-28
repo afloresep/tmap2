@@ -3,6 +3,7 @@
 #include <ogdf/basic/GraphAttributes.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -171,6 +172,24 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
         minX = std::min(minX, x[v]);
         minY = std::min(minY, y[v]);
     }
+    // Approximate the original convex hull with 16 supporting lines. Keep
+    // these bounds fixed so successive moves cannot push a branch farther out.
+    struct Projection {
+        double dx, dy, lo, hi;
+    };
+    std::array<Projection, 8> bounds;
+    for (size_t i = 0; i < bounds.size(); ++i) {
+        const double angle = kPi * i / bounds.size();
+        const double dx = std::cos(angle), dy = std::sin(angle);
+        double lo = x[0] * dx + y[0] * dy, hi = lo;
+        for (int v = 1; v < n; ++v) {
+            const double d = x[v] * dx + y[v] * dy;
+            lo = std::min(lo, d);
+            hi = std::max(hi, d);
+        }
+        bounds[i] = {dx, dy, lo, hi};
+    }
+
     SegGrid grid;
     grid.cell = std::max(med * 2.0, 1e-9);
     grid.x0 = minX;
@@ -326,6 +345,16 @@ inline void untangle_post_pass(const ogdf::Graph& g, ogdf::GraphAttributes& ga,
                 }
                 const long long xr = probe(pe, tx, ty, limit);
                 if (xr <= limit) {
+                    // Only check candidates that would otherwise win.
+                    for (int t = a0; t < a1; ++t) {
+                        const int v = order[t];
+                        for (const auto& b : bounds) {
+                            const double d = tx[v] * b.dx + ty[v] * b.dy;
+                            if (d < b.lo || d > b.hi) {
+                                return;
+                            }
+                        }
+                    }
                     best = xr;
                     bestDisp = disp;
                     have = true;

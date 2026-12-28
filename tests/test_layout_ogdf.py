@@ -59,3 +59,29 @@ def test_deterministic_mode_reproducible():
     assert len(x1) == len(x2) == 5
     assert all(math.isclose(a, b, rel_tol=0, abs_tol=1e-6) for a, b in zip(x1, x2))
     assert all(math.isclose(a, b, rel_tol=0, abs_tol=1e-6) for a, b in zip(y1, y2))
+
+
+def test_untangle_preserves_tree_outline():
+    import numpy as np
+    from scipy.spatial import ConvexHull
+
+    # Alternate random parents with links to the preceding node. A rotation
+    # can remove a crossing by swinging a branch outside the map.
+    n = 1000
+    rng = np.random.default_rng(5)
+    parents = rng.integers(np.arange(1, n))
+    parents[::2] = np.arange(0, n - 1, 2)
+    edges = [(int(p), i, float(i % 2)) for i, p in enumerate(parents, 1)]
+    cfg = LayoutConfig()
+    cfg.deterministic = True
+    cfg.seed = 5
+    cfg.fme_iterations = 40
+
+    def roundness(untangle):
+        cfg.untangle = untangle
+        x, y, _, _ = layout_from_edge_list(n, edges, cfg, create_mst=False)
+        xy = np.column_stack((x, y))
+        radius_sq = np.sum((xy - xy.mean(axis=0)) ** 2, axis=1).max()
+        return ConvexHull(xy).volume / (math.pi * radius_sq)
+
+    assert roundness(True) >= 0.9 * roundness(False)
