@@ -46,7 +46,7 @@ def _tree_from_ogdf_edges(
     t: NDArray[np.uint32],
     weights: NDArray[np.float32] | None = None,
 ) -> Tree:
-    """Build a Tree from OGDF MST edge topology and original k-NN weights."""
+    """Build a Tree from the selected edges and their original k-NN weights."""
     if len(s) == 0:
         return Tree(
             n_nodes=knn.n_nodes,
@@ -75,7 +75,7 @@ def _tree_from_ogdf_edges(
 
 
 def tree_from_knn_graph(knn: KNNGraph, config: Any | None = None) -> Tree:
-    """Compute a Tree from a KNNGraph using OGDF's MST path."""
+    """Extract a weighted tree with the native layout backend."""
     from tmap.layout._ogdf import LayoutConfig, _layout_from_knn_graph_with_weights
 
     if config is None and LayoutConfig is not None:

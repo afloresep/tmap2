@@ -159,3 +159,10 @@ def test_marker_scores_raises_when_no_genes_found():
     adata = _make_adata()
     with pytest.raises(ValueError, match="None of the requested genes found"):
         marker_scores(adata, ["Missing1", "Missing2"])
+
+
+def test_proportional_sample_smaller_than_group_count():
+    groups = ["a", "a", "b", "c"]
+    indices = sample_obs_indices(groups, max_items=2, seed=42)
+    assert len(np.unique(indices)) == len(indices) == 2
+    np.testing.assert_array_equal(indices, sample_obs_indices(groups, max_items=2, seed=42))

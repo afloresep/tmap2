@@ -99,6 +99,17 @@ def test_fit_accepts_precomputed_knn_graph() -> None:
     assert model.embedding_.shape == (4, 2)
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="OGDF extension not built")
+def test_refit_with_external_graph_discards_previous_index() -> None:
+    data = _clustered_binary_data()
+    model = TMAP(metric="cosine", n_neighbors=3, store_index=True).fit(data)
+    graph = TMAP(metric="cosine", n_neighbors=3).fit(data[:10]).graph_
+    model.fit(knn_graph=graph)
+
+    with pytest.raises(RuntimeError, match="No ANN index"):
+        model.transform(data[-1:])
+
+
 def test_jaccard_rejects_non_binary_input() -> None:
     data = np.array([[0, 1, 2], [1, 0, 1]], dtype=np.int32)
 

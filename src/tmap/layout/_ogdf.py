@@ -261,8 +261,8 @@ def layout_from_knn_graph(
     """
     Compute 2D layout from a k-NN graph.
 
-    This is useful when you've already computed the k-NN graph separately
-    but want OGDF to compute the MST (recommended for better connectivity).
+    Pass a precomputed graph to skip neighbor search. By default the native
+    backend extracts a minimum spanning tree before running the layout.
 
     Parameters
     ----------

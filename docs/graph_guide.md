@@ -6,29 +6,31 @@ This guide explains how TMAP turns a k-NN graph into a `Tree` and what you can d
 
 ## Overview
 
-The graph module sits between neighbor search and visualization:
+The graph module connects neighbor search and visualization.
 
 ```text
 Data -> k-NN graph -> MST extraction -> Tree analysis / layout
 ```
 
-`tmap.graph` has three parts:
+`tmap.graph` has three parts.
 
 - `tree_from_knn_graph(knn)` computes a minimum spanning tree from a `KNNGraph`
 - `Tree` exposes traversal, path, distance, hop-count, and neighborhood helpers
-- analysis functions that combine the tree with per-point labels or values: `boundary_edges`, `confusion_matrix_from_tree`, `edge_delta`, `node_diversity`, `path_properties`, `subtree_purity`
+- Analysis functions such as `boundary_edges` and `subtree_purity` combine the tree with one label or value per point.
 
-The MST is computed by OGDF, the same library that draws the layout.
+The native layout backend builds the tree and OGDF draws it in two dimensions.
 
 ---
 
 ## Quick Start
 
-If you fitted a `TMAP`, the tree is already there:
+If you fitted a `TMAP`, the tree is already there.
 
 ```python
+import numpy as np
 from tmap import TMAP
 
+X = np.random.default_rng(42).random((100, 32))
 model = TMAP(metric="cosine").fit(X)
 tree = model.tree_
 
@@ -37,9 +39,9 @@ print(len(tree.edges))
 print(tree.root)
 ```
 
-The estimator also has shortcuts for the most common queries: `model.path`, `model.distance`, `model.distances_from`, `model.hops` and `model.hops_from` do the same as the `Tree` methods below.
+Use `model.path`, `model.distance`, `model.distances_from`, `model.hops` and `model.hops_from` to run the same queries directly on the estimator.
 
-If you have a `KNNGraph` and no estimator, build the tree yourself:
+If you have a `KNNGraph` and no estimator, build the tree yourself.
 
 ```python
 from tmap.graph import tree_from_knn_graph
@@ -47,7 +49,7 @@ from tmap.graph import tree_from_knn_graph
 tree = tree_from_knn_graph(knn)
 ```
 
-Use this when:
+This is useful in three cases.
 
 - you already have a `KNNGraph`
 - you want tree distances or traversal
@@ -89,7 +91,7 @@ tree = tree_from_knn_graph(knn)
 
 ### From USearch
 
-`USearchIndex.query_knn` already returns a `KNNGraph`:
+`USearchIndex.query_knn` already returns a `KNNGraph`.
 
 ```python
 from tmap.index import USearchIndex
@@ -101,7 +103,7 @@ tree = tree_from_knn_graph(index.query_knn(k=20))
 
 ### From another k-NN backend
 
-For FAISS, Annoy, an alignment tool or anything else that gives you neighbor indices and distances, wrap the arrays in a `KNNGraph`:
+For FAISS, Annoy, an alignment tool or anything else that gives you neighbor indices and distances, wrap the arrays in a `KNNGraph`.
 
 ```python
 from tmap.graph import tree_from_knn_graph
@@ -111,28 +113,27 @@ knn = KNNGraph.from_arrays(indices, distances)   # both shape (n, k); use -1 for
 tree = tree_from_knn_graph(knn)
 ```
 
-To get a full map from those neighbors, pass the graph to the estimator instead: `TMAP().fit(knn_graph=knn)`.
+For a full map from these neighbors, call `TMAP().fit(knn_graph=knn)`.
 
 ---
 
 ## What `tree_from_knn_graph()` does
 
-At a high level:
+The native backend on master builds a tree in three steps.
 
-1. Convert the directed k-NN table into an undirected weighted edge list
-2. Pass that graph to OGDF with MST creation enabled
-3. Recover the returned MST edges as a `Tree`
-4. Reattach edge weights from the original k-NN graph
+1. Read the neighbor indices and distances as NumPy arrays and combine duplicate edges.
+2. Use Kruskal's algorithm to select the tree edges and keep their weights.
+3. Pass only those edges to OGDF for layout and return them as a weighted `Tree`.
 
 For duplicated directed edges such as `i -> j` and `j -> i`, the smaller observed weight is kept. Self-matches, `-1` entries and non-finite distances are skipped.
 
-The optional `config` argument takes a `LayoutConfig`. You rarely need it: by default the function runs OGDF with the cheapest settings, since only the tree topology is used.
+The optional `config` argument accepts a `LayoutConfig`. By default this function uses one layout iteration and skips crossing reduction because it only needs the tree.
 
 ---
 
 ## Tree Structure
 
-The result is a `Tree` object with:
+The returned `Tree` exposes the following data.
 
 ```python
 tree.n_nodes
@@ -226,7 +227,7 @@ These are useful for pseudotime, branch inspection, and neighborhood summaries.
 
 ## Analysis
 
-The functions in `tmap.graph` take a tree plus one value or label per point:
+The functions in `tmap.graph` take a tree plus one value or label per point.
 
 ```python
 import numpy as np
@@ -250,7 +251,7 @@ spread = node_diversity(tree, method="mean")         # mean weight of each node'
 purity = subtree_purity(tree, labels, min_size=10)   # NaN below min_size
 ```
 
-A few ways to read them:
+Here is how to interpret the results.
 
 - `len(cross) / len(tree.edges)` is the share of edges that cross a label boundary. A low number means the labels form clean branches.
 - `cmat[i, j]` counts the edges between points labeled `classes[i]` and `classes[j]`. Large off-diagonal counts show which groups touch each other on the tree.
@@ -263,9 +264,9 @@ A few ways to read them:
 
 When `k` is too small, the k-NN graph can fall apart into several pieces, and a minimum spanning tree of it is a forest.
 
-The estimator handles this by default. With `connect_components=True`, `TMAP.fit` finds the pieces, adds the cheapest edges that join them, and warns you. Afterward, `model.n_components_` tells you how many pieces there were and `model.n_bridges_` how many edges it added. Pass `connect_components=False` to keep the forest.
+The estimator handles this by default. With `connect_components=True`, `TMAP.fit` looks for edges between components by asking for more neighbors. If the search cannot connect every component, or you supplied the graph directly, it links representative points and issues a warning. These fallback edges can join distant groups. Afterward, `model.n_components_` tells you how many pieces there were and `model.n_bridges_` how many edges it added. Pass `connect_components=False` to keep the forest.
 
-`tree_from_knn_graph` does not bridge anything. You can detect a forest with:
+`tree_from_knn_graph` leaves components separate. Count them using the number of nodes and edges.
 
 ```python
 n_components = tree.n_nodes - len(tree.edges)
@@ -273,13 +274,13 @@ n_components = tree.n_nodes - len(tree.edges)
 
 On a forest, `path`, `distance` and `hops` raise `IndexError` for points in different pieces, `distances_from` gives `inf` and `hops_from` gives `-1` for unreachable points, and `bfs`, `dfs` and `subtree_sizes` only cover the piece that contains their start node.
 
-Common reasons:
+### Why the graph splits
 
 - `k` is too small
 - `kc` is too small (LSHForest only)
 - the data genuinely has separated groups
 
-Possible responses:
+### What to try
 
 - increase `k`
 - increase `kc`
@@ -289,7 +290,7 @@ Possible responses:
 
 ## Integration with Layout
 
-### Shortest path: layout directly from k-NN
+### Get coordinates directly from a neighbor graph
 
 ```python
 from tmap.layout import layout_from_knn_graph

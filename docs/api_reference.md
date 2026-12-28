@@ -1,6 +1,40 @@
 # TMAP API Reference
 
-This is a practical reference for the public API. For a guided workflow, start with [molecule_tutorial.md](molecule_tutorial.md).
+This is a practical reference for the public API. For a guided workflow, start with the [molecule tutorial](molecule_tutorial.md).
+
+## Map builders
+
+These functions and the `tmap build` command are available on [master](https://github.com/afloresep/tmap2#development). PyPI 0.3.1 users can use [TMAP](#tmap) directly.
+
+| Function | Input |
+| --- | --- |
+| `tmap.from_embeddings(data, *, metadata=None, color=None, metric="cosine", ...)` | A matrix, a NumPy file or a Parquet file with numeric columns or one vector column. Metadata must follow the same row order |
+| `tmap.from_smiles(data, *, smiles="smiles", color=None, properties=None, n_workers=None, ...)` | A list of SMILES, a DataFrame or a CSV. Invalid rows and their metadata are dropped together. Uses Morgan fingerprints and Jaccard distance |
+| `tmap.from_structures(directory, *, embeddings=None, alignment=None, color=None, metric="cosine", ...)` | PDB or mmCIF files. Pass one vector per file in sorted filename order or an m8 alignment whose IDs match the structure IDs or file stems |
+
+Each builder returns `(model, viz)`. Pass `output="map.html"` to write HTML and return the path instead. Extra options such as `n_neighbors` go to `TMAP`. The default is 20 or one fewer than the number of rows for small matrices.
+
+Pass a list of column names to `color`. By default all metadata columns become color layers. For SMILES, existing columns take priority over calculated properties such as MW and LogP.
+
+```python
+import tmap
+
+model, viz = tmap.from_embeddings(
+    [[1, 0], [0.8, 0.2], [0, 1]],
+    metadata={"group": ["A", "A", "B"]},
+)
+viz.write_html("groups.html")
+```
+
+The command line accepts the same file types. Run `tmap build --help` for options. Install the matching extras from the checkout for Parquet, chemistry or protein structures.
+
+```bash
+tmap build vectors.parquet -o map.html
+tmap build data.csv --smiles smiles --color MW,LogP -o molecules.html
+tmap build structures/ --embeddings vectors.npy -o proteins.html
+```
+
+Keep any generated `structures/` folder beside the HTML. Mixed PDB and mmCIF directories embed the structures as mmCIF.
 
 ## `TMAP`
 
@@ -29,20 +63,23 @@ TMAP(
 | `n_neighbors` | Neighbors per point in the kNN graph |
 | `metric` | Distance to use. See [Input routing](#input-routing) for which inputs each metric takes |
 | `n_permutations` | MinHash signature length. Only used when the input goes through MinHash + LSHForest |
-| `kc` | LSHForest search multiplier: each query collects `n_neighbors * kc` candidates and ranks them exactly. Larger values give better recall and cost query time. Only used on the LSHForest path |
+| `kc` | LSHForest search multiplier. Each query collects `n_neighbors * kc` candidates and ranks them exactly. Larger values give better recall and cost query time. Only used on the LSHForest path |
 | `seed` | Seed for the OGDF layout |
 | `minhash_seed` | Seed for the MinHash permutations |
 | `layout_iterations` | Force-directed iterations. Ignored when you pass `layout_config` |
 | `layout_config` | A `LayoutConfig` for fine control of the layout. The estimator sets its `deterministic` and `seed` fields in place; everything else is yours. See [layout_guide.md](layout_guide.md) |
 | `store_index` | Keep the cosine/euclidean index after `fit()`, which `kneighbors()`, `transform()` and `add_points()` need. Binary Jaccard keeps its index regardless |
 | `reproducible` | Build the HNSW index on one thread so repeated runs give identical coordinates. Slower (roughly 5 to 7 times for the HNSW build at 10k+ points) |
-| `connect_components` | If the kNN graph falls apart into several pieces, add the cheapest edges that join them so the result is one tree. `False` keeps the forest |
+| `connect_components` | If the kNN graph falls apart into several pieces, look for edges between components and fall back to linking representatives when necessary so the result is one tree. `False` keeps the forest |
 
 `metric` is case-insensitive.
 
 ### Fitting
 
 ```python
+from tmap import TMAP
+from tmap.index import KNNGraph
+
 model = TMAP(metric="cosine").fit(X)                   # from data
 model = TMAP().fit(knn_graph=KNNGraph.from_arrays(indices, distances))  # from your own neighbors
 x, y, s, t = TMAP(metric="cosine").fit_transform(X)    # coordinates and tree edges
@@ -55,7 +92,7 @@ x, y, s, t = TMAP(metric="cosine").fit_transform(X)    # coordinates and tree ed
 | Method | What it does |
 |--------|---------------|
 | `fit(X=None, *, knn_graph=None)` | Build the graph, tree and 2D embedding. Returns the model |
-| `fit_transform(X=None, *, knn_graph=None)` | Fit and return `(x, y, s, t)`: coordinates plus the tree edges as source and target arrays |
+| `fit_transform(X=None, *, knn_graph=None)` | Fit and return `(x, y, s, t)` with coordinates plus the tree edges as source and target arrays |
 | `kneighbors(X, *, return_distance=True)` | Nearest fitted points for new data. The model doesn't change |
 | `transform(X)` | Coordinates for new points, placed next to their nearest fitted neighbors. The model doesn't change |
 | `add_points(X)` | Place new points and append them to the embedding, tree and graph. Returns their coordinates |
@@ -72,7 +109,7 @@ x, y, s, t = TMAP(metric="cosine").fit_transform(X)    # coordinates and tree ed
 | `save(path)` | Save the fitted model, including any stored index |
 | `TMAP.load(path)` | Class method that loads a model written by `save()` |
 
-`kneighbors`, `transform` and `add_points` need the fitted index. For cosine and euclidean that means `store_index=True`; without it they raise `RuntimeError`. `add_points` only works for binary matrix input under Jaccard. If `fit()` got sets or strings, it raises `TypeError`, although `transform` and `kneighbors` still work.
+For cosine and Euclidean data, fit with `store_index=True` to use `kneighbors`, `transform` or `add_points`. Binary Jaccard keeps the index automatically. Jaccard sets and strings support queries and transforms only. With `metric="precomputed"`, pass one distance per existing point for each new row. Fitting an external graph skips index construction.
 
 ### Attributes
 
@@ -88,7 +125,7 @@ x, y, s, t = TMAP(metric="cosine").fit_transform(X)    # coordinates and tree ed
 
 ### Input routing
 
-`fit()` chooses the neighbor search from the metric and the input type:
+`fit()` chooses the neighbor search from the metric and the input type.
 
 | Metric | Input | Backend |
 |--------|-------|---------|
@@ -103,11 +140,11 @@ x, y, s, t = TMAP(metric="cosine").fit_transform(X)    # coordinates and tree ed
 
 The OGDF layout always runs seeded and deterministic, so the same kNN graph and the same `seed` give identical coordinates.
 
-The kNN step depends on the backend:
+The kNN step depends on the backend.
 
-- **MinHash + LSHForest**: deterministic. The permutations come from `minhash_seed`.
-- **USearch exact search** (cosine/euclidean below 50,000 points): deterministic.
-- **USearch HNSW** (binary Jaccard, and cosine/euclidean from 50,000 points): built on several threads by default, so neighbors at equal distance can come back in a different order between runs. That can change the tree and the layout. Pass `reproducible=True` to build on one thread and get identical results every time.
+- **MinHash + LSHForest** is deterministic. The permutations come from `minhash_seed`.
+- **USearch exact search** (cosine/euclidean below 50,000 points) is deterministic.
+- **USearch HNSW** (binary Jaccard, and cosine/euclidean from 50,000 points) is built on several threads by default, so neighbors at equal distance can come back in a different order between runs. That can change the tree and the layout. Pass `reproducible=True` to build on one thread and get identical results every time.
 
 ## `TmapViz`
 
@@ -159,7 +196,7 @@ For `add_color_layout`, `color` is a matplotlib colormap name. Continuous layout
 
 The notebook widget needs the `notebook` extra (`pip install "tmap2[notebook]"`). It draws points only and warns if the map has edges. The HTML page loads a few JavaScript libraries from a CDN, so viewers need internet access.
 
-Page settings are plain attributes: `title`, `background_color`, `point_color`, `point_size`, `opacity`, `edge_color`, `edge_width` and `edge_opacity`. Read-only helpers: `n_points`, `layouts` and `labels`.
+Set `title`, `background_color`, `point_color`, `point_size`, `opacity`, `edge_color`, `edge_width` and `edge_opacity` directly. The properties `n_points`, `layouts` and `labels` are read-only.
 
 ### Minimal example
 
@@ -197,7 +234,7 @@ viz.write_html("my_map.html")
 | Function | Returns |
 |----------|---------|
 | `boundary_edges(tree, labels)` | Indices of edges whose two ends have different labels |
-| `confusion_matrix_from_tree(tree, labels)` | `(matrix, classes)`: how often each pair of labels is joined by an edge |
+| `confusion_matrix_from_tree(tree, labels)` | A pair `(matrix, classes)` with edge counts for each pair of labels |
 | `edge_delta(tree, values)` | Absolute change in `values` across each edge |
 | `path_properties(tree, a, b, values)` | `values` along the tree path from `a` to `b` |
 | `node_diversity(tree, method="mean")` | Per-node summary (`"mean"`, `"max"` or `"median"`) of the weights of its edges |
@@ -216,7 +253,7 @@ Holds `indices` and `distances`, both of shape `(n, k)`. Missing neighbors have 
 | `KNNGraph.from_arrays(indices, distances)` | You have neighbors from FAISS, Annoy or another library |
 | `KNNGraph.from_distance_matrix(D, k)` | You have a full distance matrix |
 
-Properties: `n_nodes`, `k`.
+Available properties include `n_nodes`, `k`.
 
 ### `USearchIndex`
 
@@ -236,7 +273,7 @@ USearchIndex(seed=None, mode="auto", connectivity=32, expansion_add=256, expansi
 | `add(X)` | Append vectors |
 | `save(path)` / `USearchIndex.load(path)` | Persist the index. `save` writes `path`, `path.meta` and `path.vectors.npy`, and `load` needs all three |
 
-Properties: `n_nodes`, `metric`, `effective_mode` (`"exact"` or `"hnsw"`), `is_built`.
+Available properties include `n_nodes`, `metric`, `effective_mode` (`"exact"` or `"hnsw"`), `is_built`.
 
 ### `LSHForest`
 
@@ -263,7 +300,7 @@ LSHForest(d=128, l=None, store=True, weighted=False)
 | `clear()` | Remove everything |
 | `save(path)` / `LSHForest.load(path)` | Persist the forest |
 
-Properties: `d`, `l`, `size`, `is_indexed`, `is_clean`.
+Available properties include `d`, `l`, `size`, `is_indexed`, `is_clean`.
 
 ### `MinHash` and `WeightedMinHash`
 
@@ -284,9 +321,9 @@ To reproduce the signatures that `TMAP` builds, use `MinHash(num_perm=512, seed=
 | `layout_from_knn_graph(knn, config=None, create_mst=True)` | You already have a `KNNGraph` |
 | `layout_from_edge_list(vertex_count, edges, config=None, create_mst=True)` | You already have weighted edges as `[(source, target, weight), ...]` |
 
-All three return `(x, y, s, t)`: float32 coordinates scaled to [-0.5, 0.5] and uint32 tree edges.
+All three return `(x, y, s, t)` with float32 coordinates scaled to [-0.5, 0.5] and uint32 edge indices.
 
-`LayoutConfig` holds the layout settings. It takes no constructor arguments, so set fields one at a time:
+`LayoutConfig` holds the layout settings. It takes no constructor arguments, so set fields one at a time.
 
 ```python
 from tmap.layout import LayoutConfig, layout_from_knn_graph
@@ -306,7 +343,7 @@ The functions below are also importable from `tmap` directly.
 
 ### Chemistry
 
-Needs RDKit (`pip install "tmap2[chemistry]"`). All four functions run on several worker processes, so scripts that call them need an `if __name__ == "__main__":` guard.
+Needs RDKit (`pip install "tmap2[chemistry]"`). On master, the helpers run in the current process by default for batches below 1,000 rows. For parallel calls in scripts, guard the entry point with `if __name__ == "__main__":` or pass `n_workers=1`.
 
 | Function | What it does |
 |----------|---------------|
@@ -336,11 +373,13 @@ props = molecular_properties(smiles, properties=["mw", "logp", "n_rings"])
 | `read_protein_csv(path, id_col="id", seq_col="sequence")` | `(ids, sequences)` from a CSV or TSV file |
 | `read_id_list(path)` | UniProt accessions from a text file, one per line |
 | `read_pdb(path, chain=None)` | Sequence and structural properties from one PDB file |
+| `read_structure(path, chain=None)` | Read a PDB or mmCIF file on master |
+| `read_structure_dir(directory, chain=None)` | Read a directory of PDB and mmCIF files on master |
 | `read_pdb_dir(directory, pattern="*.pdb", chain=None)` | `(ids, sequences, properties)` for a folder of PDB files |
-| `sequence_properties(sequences, properties=None)` | Dict of physicochemical properties. Names are in `AVAILABLE_SEQUENCE_PROPERTIES` |
+| `sequence_properties(sequences, properties=None, *, n_workers=None)` | Dict of physicochemical properties. Names are in `AVAILABLE_SEQUENCE_PROPERTIES` |
 | `fetch_uniprot(ids, fields=..., chunk_size=50, max_workers=4)` | Annotations from the UniProt REST API |
 | `fetch_alphafold(ids, max_workers=20)` | Structure metadata (such as pLDDT) from the AlphaFold DB API |
-| `parse_alignment(path, k=20, score_col="bitscore", as_distance=True)` | A kNN graph from BLAST, MMseqs2 or Foldseek tabular output, for `TMAP().fit(knn_graph=...)` |
+| `parse_alignment(path, k=20, score_col="bitscore", as_distance=True)` | A pair of a kNN graph and its ordered IDs from BLAST, MMseqs2 or Foldseek tabular output, for `TMAP().fit(knn_graph=...)` |
 
 ### Single-cell
 
