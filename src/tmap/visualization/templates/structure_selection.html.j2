@@ -1,0 +1,167 @@
+{% if structure_part == 'styles' %}
+    .s3d-pair { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; }
+    .s3d-pair .s3d-btn, .s3d-compare { padding: 8px 10px; font-size: 12px; color: var(--s3d-fg); }
+    .s3d-pair .primary, .s3d-compare { background: #1466bd; color: white; border-color: transparent; }
+    .s3d-pair .primary:hover, .s3d-compare:hover { background: #09549f; color: white; }
+    .s3d-pair button:disabled { cursor: default; opacity: .45; }
+    .s3d-pair .slot {
+      display: inline-flex; align-items: center; gap: 7px; min-width: 0;
+      max-width: 210px; border: 1px solid var(--s3d-line); border-radius: 6px; padding: 5px 8px;
+      background: var(--s3d-stage); color: var(--s3d-fg); font: inherit; cursor: pointer;
+    }
+    .s3d-pair .slot:disabled { background: none; opacity: 1; color: var(--s3d-muted); border-style: dashed; }
+    .s3d-pair .slot span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+    .s3d-pair .slot i { font: inherit; font-size: 15px; color: var(--s3d-muted); margin-left: auto; }
+    .s3d-pair .slot b, .s3d-grid [data-slot]::before, .s3d-marker {
+      display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+      background: #176cc1; color: #fff; flex-shrink: 0; font: 600 12px system-ui;
+    }
+    .s3d-pair .slot[data-slot="B"] b, .s3d-grid [data-slot="B"]::before, .s3d-marker[data-slot="B"] { background: #b65508; }
+    .s3d-pair .s3d-hint { color: var(--s3d-muted); margin-right: auto; }
+    .s3d-grid button { position: relative; }
+    .s3d-grid [data-slot]::before { content: attr(data-slot); position: absolute; top: 6px; right: 7px; }
+    .s3d-grid button[data-slot] { outline: 2px solid #368fd6; outline-offset: -2px; }
+    .s3d-grid button[data-slot="B"] { outline-color: #e88b32; }
+    .s3d-grid [data-slot] span { max-width: calc(100% - 24px); }
+    .s3d-grid button:focus-visible { box-shadow: inset 0 0 0 4px var(--s3d-accent); }
+    .s3d-marker { position: fixed; z-index: 12; pointer-events: none; transform: translate(-50%,-160%); border: 2px solid white; }
+    .s3d-marker[hidden], .s3d-map-pair[hidden], .s3d-pair [hidden] { display: none; }
+    .s3d-map-pair {
+      position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(72px + env(safe-area-inset-bottom));
+      z-index: 190; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box;
+      background: var(--s3d-panel); border: 1px solid var(--s3d-line); box-shadow: 0 4px 20px #0002;
+      border-radius: 12px; padding: 10px; margin: 0; justify-content: center;
+    }
+    .s3d-selecting #card-stack { display: none; }
+    .s3d-selecting #canvas { cursor: crosshair; }
+    @media (hover: none) { #tooltip { display: none !important; } }
+    .s3d-selecting.tool-panel-open .s3d-map-pair { display: none; }
+    .s3d-compare { margin-left: auto; }
+    dialog.s3d-analysis.s3d-dual .s3d { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .s3d-dual .s3d-panes, .s3d-dual .s3d-stage { flex: 1; min-height: 0; }
+    @media (max-width: 750px) {
+      .s3d-pair { gap: 5px; }
+      .s3d-pair .slot { max-width: calc(50% - 24px); flex: 1; }
+      .s3d-pair .s3d-hint { flex-basis: 100%; text-align: center; }
+      .s3d-pair .s3d-btn { padding: 10px 8px; }
+      .s3d-dual .s3d-panes { grid-template-columns: 1fr; grid-auto-rows: 1fr; }
+    }
+{% else %}
+  // A pair is ordered, unlike the scatterplot's selection and tree highlights.
+  function pairBar(change, candidates) {
+    const bar = document.createElement('div');
+    bar.className = 's3d-pair';
+    bar.setAttribute('role','group');
+    bar.setAttribute('aria-label','Compare structures');
+    bar.innerHTML = '<button class="slot" data-slot="A"><b>A</b><span></span><i aria-hidden="true">×</i></button>' +
+      '<button class="s3d-btn" data-pair="swap" aria-label="Swap A and B" title="Swap A and B">⇄</button>' +
+      '<button class="slot" data-slot="B"><b>B</b><span></span><i aria-hidden="true">×</i></button>' +
+      '<span class="s3d-hint" aria-live="polite"></span>' +
+      '<button class="s3d-btn primary" data-pair="align" title="Superpose (Enter)">Superpose</button>' +
+      '<button class="s3d-btn" data-pair="side">Side by side</button>' +
+      '<button class="s3d-btn" data-pair="clear">Clear</button>';
+    const slots = [...bar.querySelectorAll('.slot')];
+    const action = name => bar.querySelector('[data-pair="' + name + '"]');
+    let current = [];
+    action('swap').onclick = () => change([current[1],current[0]]);
+    action('clear').onclick = () => change([]);
+    action('align').onclick = () => superpose(current, candidates());
+    action('side').onclick = () => {
+      const {el} = analysisDialog('Side by side', '');
+      el.classList.add('s3d-dual');
+      const group = mount(el, current, {overlay:true, labels:['A','B'], candidates:candidates()});
+      el.addEventListener('close', () => disposeGroup(group));
+    };
+    function render(points) {
+      current = points;
+      slots.forEach((slot, i) => {
+        const idx = points[i];
+        const label = idx == null ? (i ? 'Pick another' : 'Pick first') : String(getLabel(idx));
+        slot.disabled = idx == null;
+        slot.title = idx == null ? label : 'Remove ' + label;
+        slot.querySelector('i').hidden = idx == null;
+        const split = label.lastIndexOf(' · model ');
+        slot.querySelector('span').textContent = split < 0 ? label :
+          'Model ' + label.slice(split+9) + ' · ' + label.slice(0,split);
+        slot.onclick = () => change(points.filter(p => p !== idx));
+      });
+      for (const key of ['swap','side','align']) action(key).disabled = points.length !== 2;
+      bar.querySelector('.s3d-hint').textContent = !points.length ? 'Select two structures' :
+        points.length === 1 ? 'Choose B' : 'A stays fixed';
+    }
+    render([]);
+    return {bar, render, align: () => action('align').click()};
+  }
+
+  let mapPicks = [];
+  const pair = pairBar(setPicks, () => mapPicks);
+  pair.bar.classList.add('s3d', 's3d-map-pair');
+  pair.bar.hidden = true;
+  document.body.appendChild(pair.bar);
+  const markers = ['A','B'].map(letter => {
+    const mark = document.createElement('span');
+    mark.className = 's3d-marker';
+    mark.dataset.slot = mark.textContent = letter;
+    mark.hidden = true;
+    document.body.appendChild(mark);
+    return mark;
+  });
+  function positionMarkers() {
+    markers.forEach((mark,i) => {
+      mark.hidden = mapPicks.length > 2 || mapPicks[i] == null;
+      if (mark.hidden) return;
+      const [x,y] = scatterplot.getScreenPosition(mapPicks[i]);
+      mark.style.left = x + 'px';
+      mark.style.top = y + 'px';
+    });
+  }
+  scatterplot.subscribe('view', () => { if (mapPicks.length) positionMarkers(); });
+  window.addEventListener('resize', positionMarkers);
+  function setPicks(points, restore = true) {
+    const active = Boolean(points.length);
+    if (active) hideTooltip();
+    if (!mapPicks.length && active) {
+      hideExportPanel();
+      setTreeFocus('off', -1);
+      setLasso(false);
+    }
+    mapPicks = points;
+    document.documentElement.classList.toggle('s3d-selecting', active);
+    pair.bar.hidden = !active || points.length > 2;
+    if (!active) {
+      hideExportPanel();
+      if (restore) setTreeFocus('off', pinnedCards[currentCardIndex] ?? -1);
+    } else {
+      scatterplot.select(points.slice(), {preventEvent:true});
+      if (points.length > 2) showExportPanel(points);
+      else {
+        hideExportPanel();
+        pair.render(points);
+        loadInspectorData().then(() => { if (points === mapPicks) pair.render(points); });
+      }
+      canvas.focus({preventScroll:true});
+    }
+    positionMarkers();
+    updateWorkspaceLayout();
+  }
+
+  function selectForComparison(idx, additive) {
+    if (!additive && !mapPicks.length) return false;
+    let points = mapPicks;
+    if (!points.length && pinnedCards.length) points = [pinnedCards[currentCardIndex]];
+    if (points.includes(idx)) setPicks(points.filter(p => p !== idx));
+    else setPicks(additive ? [...points,idx] : [points[0],idx]);
+    return true;
+  }
+
+  document.addEventListener('keydown', e => {
+    if (overlay || document.querySelector('dialog[open]') || !mapPicks.length ||
+        e.target.closest('input, select, textarea, [contenteditable], .side-panel') ||
+        document.querySelector('.side-panel.open')) return;
+    if (e.key === 'Escape') setPicks([]);
+    else if (e.key === 'Enter' && mapPicks.length === 2 && !e.target.closest('button')) pair.align();
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+{% endif %}

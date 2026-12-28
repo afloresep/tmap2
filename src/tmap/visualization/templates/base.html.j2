@@ -346,6 +346,7 @@
       border-bottom: 1px solid rgba(255,255,255,0.055);
       transition: background 120ms ease, box-shadow 120ms ease;
     }
+    .neighbor-row:has([data-branch]) { grid-template-columns: minmax(0, 1fr) auto auto; }
     .neighbor-row:hover,
     .neighbor-row.highlighted { background: rgba(74,158,255,0.07); box-shadow: inset 2px 0 #4a9eff; }
     .neighbor-main {
@@ -415,6 +416,10 @@
       transform: rotate(180deg);
       letter-spacing: 0.04em;
       text-transform: uppercase;
+    }
+    .neighbor-row.protein-row .neighbor-compare {
+      writing-mode: horizontal-tb; transform: none; font-size: 11px; padding: 6px 5px;
+      text-transform: none; letter-spacing: normal; color: inherit;
     }
     .neighbor-compare:hover,
     .neighbor-compare.active { color: #8ac4ff; }
@@ -686,7 +691,7 @@
       background: #4a9eff; border-radius: 2px; transition: width 0.15s;
     }
     .fs-bar-count {
-      font-size: 10px; color: #666;
+      font-size: 11px; color: #a8acb6;
       min-width: 70px; text-align: right; white-space: nowrap;
     }
     .fs-show-more {
@@ -700,7 +705,7 @@
       display: flex; align-items: flex-end; gap: 1px; margin-bottom: 4px;
     }
     .fs-hist-bar {
-      flex: 1; background: rgba(255,255,255,0.12);
+      flex: 1; background: #586574;
       border-radius: 1px 1px 0 0; min-width: 2px; transition: background 0.1s;
     }
     .fs-hist-bar.in-brush { background: #4a9eff; }
@@ -718,7 +723,7 @@
     }
     .fs-hist-axis {
       display: flex; justify-content: space-between;
-      font-size: 9px; color: #666; padding: 0 2px;
+      font-size: 11px; color: #a8acb6; padding: 0 2px;
     }
     .fs-hist-range {
       text-align: center; font-size: 10px; color: #8ac4ff;
@@ -788,6 +793,15 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    #edge-deltas:not([hidden]) {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      font-size: 12px; margin-top: 15px;
+    }
+    #edge-deltas label { margin: 0; display: flex; align-items: center; gap: 6px; color: inherit; }
+    #delta-min { width: 70px; padding: 5px; border-radius: 5px; border: 1px solid #8888; background: transparent; color: inherit; }
+    #delta-count { flex-basis: 100%; color: #ff9872; }
+    [data-theme="light"] #delta-count { color: #b43312; }
+    @media (max-width: 470px) { #toolbar .tb-slider-wrap { display: none; } }
     /* ── Toolbar ── */
     #toolbar {
       position: fixed;
@@ -811,6 +825,7 @@
       transition: left 0.2s ease, background 0.12s, color 0.12s;
     }
     .tb-group { display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+    .tb-icon:focus-visible { outline: 2px solid #3782ce; }
     #tb-count { font-size: 13px; color: #999; white-space: nowrap; }
     .tb-sep { width: 1px; height: 28px; background: rgba(255,255,255,0.08); margin: 0 4px; }
     .tb-icon {
@@ -889,12 +904,12 @@
     .side-panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
     .side-panel.open { transform: translateX(0); }
     .panel-head {
-      padding: 14px 16px 10px;
+      padding: 16px;
       border-bottom: 1px solid rgba(255,255,255,0.06);
       display: flex; align-items: center; justify-content: space-between;
       flex-shrink: 0;
     }
-    .panel-title { font-weight: 600; font-size: 13px; color: #e0e0e0; }
+    .panel-title { font-weight: 600; font-size: 16px; color: #e0e0e0; }
     .panel-close {
       width: 24px; height: 24px; border: none; background: transparent;
       color: #666; font-size: 14px; cursor: pointer; border-radius: 4px;
@@ -902,7 +917,7 @@
     }
     .panel-close:hover { color: #fff; background: rgba(255,255,255,0.08); }
     .panel-body { padding: 12px 16px; flex: 1; }
-    .panel-body label { font-size: 11px; color: #999; display: block; margin-bottom: 4px; }
+    .panel-body label { font-size: 12px; color: #999; display: block; margin-bottom: 4px; }
     .panel-body select, .panel-body input[type="text"] {
       width: 100%; padding: 6px 8px; border-radius: 6px;
       border: 1px solid rgba(255,255,255,0.1);
@@ -932,11 +947,11 @@
       right: auto;
       border-left: 0;
       border-right: 1px solid rgba(255,255,255,0.06);
-      box-shadow: 10px 0 32px rgba(0,0,0,0.45);
+      box-shadow: none;
       transform: translateX(-100%);
     }
     #panel-explore.open,
-    #panel-search.open { transform: translateX(0); }
+    #panel-search.open { transform: translateX(0); box-shadow: 5px 0 24px rgba(15,23,42,0.12); }
     #panel-search { width: 360px; }
     #panel-search .panel-body {
       display: flex;
@@ -1006,8 +1021,8 @@
     }
     .search-result-meta {
       margin-top: 4px;
-      color: #777b82;
-      font-size: 10px;
+      color: #a5adb9;
+      font-size: 12px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -1057,7 +1072,6 @@
     }
     #interaction-help.hidden { display: none; }
     .help-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-    .help-kicker { color: #7fb8f0; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
     .help-title { margin: 3px 0 0; font-size: 15px; }
     .help-close {
       width: 28px; height: 28px; flex: 0 0 auto; padding: 0;
@@ -1169,9 +1183,11 @@
     [data-theme="light"] .fs-bar-label { color: #1d1d1f; }
     [data-theme="light"] .fs-bar-track { background: rgba(0,0,0,0.04); }
     [data-theme="light"] .fs-bar-total { background: rgba(0,0,0,0.08); }
-    [data-theme="light"] .fs-bar-count { color: #aeaeb2; }
-    [data-theme="light"] .fs-hist-bar { background: rgba(0,0,0,0.1); }
-    [data-theme="light"] .fs-hist-axis { color: #aeaeb2; }
+    [data-theme="light"] .fs-bar-count { color: #575e6a; }
+    [data-theme="light"] .fs-hist-bar { background: #b4c1cd; }
+    [data-theme="light"] .fs-hist-bar.in-brush { background: #1467bf; }
+    [data-theme="light"] .fs-hist-axis { color: #575e6a; }
+    [data-theme="light"] .fs-hist-range { color: #075daa; }
     [data-theme="light"] .fs-range-inputs input { border-color: rgba(0,0,0,0.12); background: rgba(0,0,0,0.03); color: #1d1d1f; }
     [data-theme="light"] .fs-header { border-bottom-color: rgba(0,0,0,0.06); }
     [data-theme="light"] .fs-title { color: #1d1d1f; }
@@ -1288,7 +1304,7 @@
     }
     @media (max-width: 440px) {
       .tb-slider-wrap { display: none; }
-      .tb-icon { width: 44px; height: 44px; }
+      .tb-icon { width: clamp(32px, 9.4vw, 40px); height: 44px; }
       #tb-count { font-size: 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -1299,6 +1315,9 @@
         animation-iteration-count: 1 !important;
       }
     }
+{% import "sar.html.j2" as sar %}
+{{ sar.styles() }}
+{% if has_structures %}{% set structure_part = 'styles' %}{% include "structure.html.j2" %}{% endif %}
 {% block extra_styles %}{% endblock %}
   </style>
 </head>
@@ -1333,6 +1352,11 @@
         <select id="color-select-panel"></select>
         <div id="legend-title"></div>
         <div id="legend-content"></div>
+        <div id="edge-deltas" hidden>
+          <label><input id="delta-enabled" type="checkbox"> Highlight edges with |Δ| ≥</label>
+          <input id="delta-min" type="number" min="0" step="any" placeholder="Value" aria-label="Minimum absolute difference">
+          <output id="delta-count" aria-live="polite"></output>
+        </div>
       </div>
       <div class="explore-section" id="explore-filters-section">
         <div class="fs-header">
@@ -1362,6 +1386,7 @@
         </label>
         <button type="button" class="search-btn clear" id="clear-search">Clear</button>
       </div>
+      <progress id="search-progress" aria-label="Searching structures" hidden></progress>
       <div class="search-summary-row">
         <div id="search-results" role="status" aria-live="polite">Type at least 2 characters</div>
         <div class="search-nav hidden" id="search-nav" aria-label="Search result navigation">
@@ -1370,6 +1395,7 @@
           <button type="button" id="search-next" aria-label="Next search result">&rarr;</button>
         </div>
       </div>
+      <button type="button" class="search-btn clear" id="search-select" hidden>Select all results</button>
       <div id="search-result-list" class="search-result-list" role="list" aria-label="Search results"></div>
     </div>
   </aside>
@@ -1380,6 +1406,9 @@
       <span class="export-title" id="export-title">0 points selected</span>
       <button type="button" class="export-close" id="export-close" aria-label="Close export panel">&times;</button>
     </div>
+    {{ sar.selection() }}
+    <button class="export-btn" id="structure-gallery" type="button" hidden>Gallery</button>
+    <button class="export-btn" id="structure-pair" type="button" hidden>Compare</button>
     <div class="export-columns" id="export-columns"></div>
     <div class="export-actions">
       <button type="button" class="export-btn" id="export-csv">Export CSV</button>
@@ -1398,6 +1427,9 @@
     <button type="button" class="tb-icon" id="tb-filter" data-panel="explore" title="Explore" aria-label="Open Explore panel" aria-controls="panel-explore" aria-expanded="false">
       <svg viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="2.5" width="14" height="2" rx="1"/><rect x="3" y="7" width="10" height="2" rx="1"/><rect x="5" y="11.5" width="6" height="2" rx="1"/></svg>
     </button>
+    <button type="button" class="tb-icon" id="tb-lasso" title="Lasso selection (Shift + drag)" aria-label="Lasso selection" aria-pressed="false">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><ellipse cx="8" cy="6.5" rx="6.5" ry="4.5"/><circle cx="5" cy="11" r="1.5"/><path d="M5 12.5Q6 16 10 13.5"/></svg>
+    </button>
     <button type="button" class="tb-icon" id="tb-search" data-panel="search" title="Search" aria-label="Open Search panel" aria-controls="panel-search" aria-expanded="false">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4"/><line x1="9.5" y1="9.5" x2="14" y2="14" stroke-linecap="round"/></svg>
     </button>
@@ -1407,6 +1439,12 @@
     </button>
     <button type="button" class="tb-icon" id="tb-theme" title="Use light theme" aria-label="Use light theme">
       <svg viewBox="0 0 16 16" fill="currentColor"><path d="M6 1.5a6.5 6.5 0 1 0 7.4 9.7A5.5 5.5 0 0 1 6 1.5z"/></svg>
+    </button>
+    <button type="button" class="tb-icon" id="tb-snapshot" title="Save PNG with legend" aria-label="Save PNG with legend">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 6h4l1.5-2h5L14 6h4v11H2Z"/><circle cx="10" cy="11" r="3.2"/></svg>
+    </button>
+    <button type="button" class="tb-icon" id="tb-link" title="Copy view link" aria-label="Copy view link">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 7l3-3a3.5 3.5 0 0 1 5 5l-3 3M12 13l-3 3a3.5 3.5 0 0 1-5-5l3-3M7 13l6-6"/></svg>
     </button>
     <button type="button" class="tb-icon" id="tb-help" title="Interaction guide" aria-label="Open interaction guide" aria-controls="interaction-help" aria-expanded="false">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M6.7 6.2a1.55 1.55 0 1 1 2.1 1.45c-.65.3-.8.7-.8 1.35" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".65" fill="currentColor" stroke="none"/></svg>
@@ -1422,7 +1460,6 @@
   <aside id="interaction-help" class="hidden" aria-labelledby="interaction-help-title" aria-hidden="true">
     <div class="help-head">
       <div>
-        <div class="help-kicker">Quick guide</div>
         <h2 class="help-title" id="interaction-help-title">Explore the map</h2>
       </div>
       <button type="button" class="help-close" id="help-close" aria-label="Close interaction guide">&times;</button>
@@ -1431,17 +1468,20 @@
       <div class="help-item"><span class="help-gesture">Drag</span><span class="help-copy">Pan across the map</span></div>
       <div class="help-item"><span class="help-gesture">Scroll</span><span class="help-copy">Zoom in and out</span></div>
       <div class="help-item"><span class="help-gesture">Click</span><span class="help-copy">Inspect and pin a point</span></div>
-      <div class="help-item"><span class="help-gesture">Lasso</span><span class="help-copy">Drag around points to select and export</span></div>
+      {% if has_structures %}
+      <div class="help-item"><span class="help-gesture">Compare</span><span class="help-copy">Click a protein, then Compare with… and pick another. Or use ⌘/Ctrl + click to add or remove points.</span></div>
+      <div class="help-item"><span class="help-gesture">Superpose</span><span class="help-copy">Enter aligns A and B. In a gallery, select any two cards. Use ← → to change B while keeping A fixed. Esc goes back.</span></div>
+      {% endif %}
+      <div class="help-item"><span class="help-gesture">Lasso</span><span class="help-copy">Shift + drag or use the lasso tool to summarize and export points</span></div>
       <div class="help-item"><span class="help-gesture">Tree</span><span class="help-copy">In the inspector, follow a point's neighbours or trace the path to a second pinned point</span></div>
     </div>
     <p class="help-hint">Keyboard: arrows pan, + / - zoom, 0 resets, ? opens this guide.</p>
   </aside>
 
 {% block extra_elements %}{% endblock %}
-  <!-- fflate for decompression -->
-  <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.min.js"></script>
-  <!-- SmilesDrawer for molecule rendering -->
-  <script src="https://unpkg.com/smiles-drawer@2.2.1/dist/smiles-drawer.min.js"></script>
+  {% if has_smiles %}
+  <script defer src="https://unpkg.com/smiles-drawer@2.2.1/dist/smiles-drawer.min.js"></script>
+  {% endif %}
 
   <script type="module">
     const decode = (b64) => atob(b64);
@@ -1481,12 +1521,13 @@ function updateProgress(percent, text) {
   progressText.textContent = text;
 }
 
-// Decode gzip-compressed binary data using fflate
-function decodeGzipBuffer(buffer, dtype) {
-  const bytes = new Uint8Array(buffer);
-  const decompressed = fflate.gunzipSync(bytes);
-  // fflate may return a view with non-zero byteOffset; copy to aligned buffer
-  const aligned = decompressed.slice().buffer;
+function decompress(buffer) {
+  const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream);
+}
+
+async function decodeGzipBuffer(buffer, dtype) {
+  const aligned = await decompress(buffer).arrayBuffer();
   switch (dtype) {
     case 'uint16': return new Uint16Array(aligned);
     case 'uint32': return new Uint32Array(aligned);
@@ -1494,14 +1535,6 @@ function decodeGzipBuffer(buffer, dtype) {
     case 'int32': return new Int32Array(aligned);
     default: throw new Error('Unknown dtype: ' + dtype);
   }
-}
-
-// Decode gzip-compressed JSON string data
-function decodeGzipBufferString(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const decompressed = fflate.gunzipSync(bytes);
-  const text = new TextDecoder().decode(decompressed);
-  return JSON.parse(text);
 }
 
 function dequantizeCoords(quantized, bits = 16) {
@@ -1565,7 +1598,7 @@ const coordsRaw = new Uint8Array(await fetch('./coords.bin').then(r => r.arrayBu
 {% endif %}
 const coordDtype = metadata.coordDtype || 'uint16';
 const coordBits = coordDtype === 'uint16' ? 16 : 32;
-const quantizedCoords = decodeGzipBuffer(coordsRaw.buffer, coordDtype);
+const quantizedCoords = await decodeGzipBuffer(coordsRaw.buffer, coordDtype);
 const { x, y } = dequantizeCoords(quantizedCoords, coordBits);
 const n = x.length;
 const N = n;
@@ -1593,20 +1626,20 @@ const _inlineBlobs = {
 {% endif %}
 
 // Decode a column from binary data (buffer)
-function decodeColumnBuffer(name, buffer) {
+async function decodeColumnBuffer(name, buffer) {
   const meta = columnMeta[name];
   if (!meta) return null;
   if (meta.dtype === 'string') {
-    const values = decodeGzipBufferString(buffer);
+    const values = await decompress(buffer).json();
     columns[name] = { values, dtype: 'string', role: meta.role, colormap: meta.colormap };
   } else if (meta.dictionary) {
-    const decoded = decodeGzipBuffer(buffer, meta.dtype);
+    const decoded = await decodeGzipBuffer(buffer, meta.dtype);
     columns[name] = {
-      values: Array.from(decoded).map(i => meta.dictionary[i]),
+      values: Array.from(decoded, i => meta.dictionary[i]), codes: decoded,
       dtype: 'categorical', role: meta.role, colormap: meta.colormap,
     };
   } else {
-    const decoded = decodeGzipBuffer(buffer, meta.dtype);
+    const decoded = await decodeGzipBuffer(buffer, meta.dtype);
     columns[name] = {
       values: decoded,
       dtype: meta.dtype === 'float32' ? 'continuous' : meta.dtype,
@@ -1617,7 +1650,15 @@ function decodeColumnBuffer(name, buffer) {
 }
 
 // Fetch/decode a column by name
-async function fetchColumn(name) {
+const pendingColumns = new Map();
+function fetchColumn(name) {
+  if (columns[name]) return Promise.resolve(columns[name]);
+  if (!pendingColumns.has(name)) {
+    pendingColumns.set(name, loadColumn(name).finally(() => pendingColumns.delete(name)));
+  }
+  return pendingColumns.get(name);
+}
+async function loadColumn(name) {
   if (columns[name]) return columns[name];
   const meta = columnMeta[name];
   if (!meta) return null;
@@ -1642,24 +1683,19 @@ if (initialColor) criticalFetches.push(fetchColumn(initialColor));
 if (metadata.proteinColumn && columnMeta[metadata.proteinColumn]) {
   criticalFetches.push(fetchColumn(metadata.proteinColumn));
 }
-if (metadata.smilesColumn && columnMeta[metadata.smilesColumn]) {
-  criticalFetches.push(fetchColumn(metadata.smilesColumn));
-}
+
 await Promise.all(criticalFetches);
 
-// Deferred: load remaining columns in background after scatterplot renders.
-// Tooltips and cards degrade gracefully (skip unloaded columns).
-const _deferredNames = [];
-for (const name of labelOptions) { if (!columns[name]) _deferredNames.push(name); }
-for (const special of [metadata.imagesColumn, metadata.structures3dColumn]) {
-  if (special && columnMeta[special] && !columns[special]) _deferredNames.push(special);
-}
-(async () => {
-  // Batch fetches (4 concurrent) to avoid saturating the connection
-  for (let i = 0; i < _deferredNames.length; i += 4) {
-    await Promise.all(_deferredNames.slice(i, i + 4).map(fetchColumn));
+// Delay potentially large text and structure columns until the first inspection.
+let inspectorData;
+function loadInspectorData() {
+  if (!inspectorData) {
+    const names = new Set([...labelOptions, metadata.imagesColumn, metadata.smilesColumn]);
+    inspectorData = Promise.all([...names].filter(name => name && !columns[name]).map(fetchColumn))
+      .catch(error => { inspectorData = null; console.warn('Could not load inspector data', error); });
   }
-})();
+  return inspectorData;
+}
 
 updateProgress(80, 'Initializing visualization...');
 
@@ -1724,11 +1760,11 @@ let edgeRegl = null;
 let drawEdgesCmd = null;
 let drawHighlightedEdgesCmd = null;
 let edgeCanvas = null;
+let filterMask = null;
+let deltaPositions = null;
 let edgeSources = null;
 let edgeTargets = null;
 let edgeWeights = null;
-let edgeWeightsUseUnitDistance = false;
-let maxGeometricEdgeDistance = 0;
 let adjacencyOffsets = null;
 let adjacencyNeighbors = null;
 let adjacencyEdgeIndices = null;
@@ -1762,38 +1798,6 @@ function buildNeighborIndex() {
     adjacencyNeighbors[pos] = source;
     adjacencyEdgeIndices[pos] = edgeIndex;
   }
-  // Similarity uses the precomputed edge weights when we have them. Only when
-  // no weights were supplied do we need the distance-based fallback, so we can
-  // skip scanning point coordinates in the common case.
-  maxGeometricEdgeDistance = 0;
-  if (edgeWeights && edgeWeights.length) {
-    let maxWeight = 0;
-    for (let i = 0; i < edgeWeights.length; i++) maxWeight = Math.max(maxWeight, edgeWeights[i]);
-    edgeWeightsUseUnitDistance = maxWeight <= 1.000001;
-  } else {
-    let maxSq = 0;
-    for (let i = 0; i < nEdges; i++) {
-      const dx = x[edgeSources[i]] - x[edgeTargets[i]];
-      const dy = y[edgeSources[i]] - y[edgeTargets[i]];
-      const d2 = dx * dx + dy * dy;
-      if (d2 > maxSq) maxSq = d2;
-    }
-    maxGeometricEdgeDistance = Math.sqrt(maxSq);
-  }
-}
-
-function edgeSimilarity(edgeIndex) {
-  if (edgeWeights && edgeIndex >= 0 && edgeIndex < edgeWeights.length) {
-    const distance = Math.max(0, Number(edgeWeights[edgeIndex]));
-    return Math.max(0, Math.min(1, edgeWeightsUseUnitDistance ? 1 - distance : 1 / (1 + distance)));
-  }
-  if (!edgeSources || maxGeometricEdgeDistance <= 0) return 0;
-  const source = edgeSources[edgeIndex];
-  const target = edgeTargets[edgeIndex];
-  const dx = x[source] - x[target];
-  const dy = y[source] - y[target];
-  const distance = Math.sqrt(dx * dx + dy * dy);
-  return Math.max(0, Math.min(1, 1 - distance / maxGeometricEdgeDistance));
 }
 
 function connectedNeighbors(idx) {
@@ -1804,10 +1808,10 @@ function connectedNeighbors(idx) {
     neighbors.push({
       idx: adjacencyNeighbors[pos],
       edgeIndex,
-      similarity: edgeSimilarity(edgeIndex),
+      distance: edgeLength(edgeIndex),
     });
   }
-  neighbors.sort((a, b) => b.similarity - a.similarity || a.idx - b.idx);
+  neighbors.sort((a, b) => a.distance - b.distance || a.idx - b.idx);
   return neighbors;
 }
 
@@ -1952,8 +1956,14 @@ if (hasEdges) {
   resizeEdgeCanvas();
 }
 
-async function loadEdges() {
-  if (edgesLoaded || !hasEdges) return;
+let edgesRequest;
+function loadEdges() {
+  if (edgesLoaded || !hasEdges) return Promise.resolve();
+  edgesRequest ??= initializeEdges().finally(() => { edgesRequest = null; });
+  return edgesRequest;
+}
+
+async function initializeEdges() {
 
 {% if inline_data %}
   const edgeRaw = Uint8Array.from(atob("{{ inline_edges }}"), c => c.charCodeAt(0));
@@ -1961,17 +1971,17 @@ async function loadEdges() {
 {% else %}
   const buf = await fetch('./edges.bin').then(r => r.arrayBuffer());
 {% endif %}
-  const raw = decodeGzipBuffer(buf, 'uint32');
+  const raw = await decodeGzipBuffer(buf, 'uint32');
   edgeSources = raw.subarray(0, nEdges);
   edgeTargets = raw.subarray(nEdges, 2 * nEdges);
 
   if (metadata.hasEdgeWeights) {
 {% if inline_data %}
     const weightsRaw = Uint8Array.from(atob("{{ inline_edge_weights }}"), c => c.charCodeAt(0));
-    edgeWeights = decodeGzipBuffer(weightsRaw.buffer, 'float32');
+    edgeWeights = await decodeGzipBuffer(weightsRaw.buffer, 'float32');
 {% else %}
     const weightsBuffer = await fetch('./edge_weights.bin').then(r => r.arrayBuffer());
-    edgeWeights = decodeGzipBuffer(weightsBuffer, 'float32');
+    edgeWeights = await decodeGzipBuffer(weightsBuffer, 'float32');
 {% endif %}
   }
   buildNeighborIndex();
@@ -2084,6 +2094,14 @@ function renderEdges() {
     const normalColor = edgeColor.slice();
     if (focusedNeighborhoodIndex >= 0) normalColor[3] *= 0.16;
     drawEdgesCmd({ scale, offset, color: normalColor });
+    if (deltaPositions) {
+      // WebGL lines are capped at one device pixel on many GPUs.
+      const props = { positions: { buffer: deltaPositions.buffer, size: 2 }, count: deltaPositions.count,
+        scale, color: isDarkTheme ? [1, 0.47, 0.29, 1] : [0.85, 0.14, 0.06, 1] };
+      for (const [dx, dy] of [[0,0], [1,0], [-1,0], [0,1], [0,-1]]) {
+        drawHighlightedEdgesCmd({ ...props, offset: [offset[0] + dx / innerWidth, offset[1] + dy / innerHeight] });
+      }
+    }
   }
   if (focusedNeighborhoodIndex >= 0 && drawHighlightedEdgesCmd
       && focusedNeighborhoodPositions && focusedNeighborhoodPositions.length) {
@@ -2115,6 +2133,8 @@ if (hasEdges) {
 
   async function toggleEdges() {
     edgesVisible = !edgesVisible;
+    if (!edgesVisible) document.getElementById("delta-enabled").checked = false;
+    updateEdgeDeltas();
     updateEdgesButton();
     if (edgesVisible && !edgesLoaded) {
       try { await loadEdges(); } catch (err) {
@@ -2175,8 +2195,9 @@ async function applyColor(columnName) {
   if (!col) {
     scatterplot.set({ colorBy: null, pointColor: fallbackPointColor });
     edgeNeedsRedraw = true;
-    scatterplot.draw({ x, y }).then(() => { redrawEdges(); });
+    await scatterplot.draw({ x, y }, { preventFilterReset: true });
     updateLegend('', null);
+    updateEdgeDeltas();
     return;
   }
 
@@ -2198,14 +2219,15 @@ async function applyColor(columnName) {
     col._sortedMapping = mapping;
     edgeNeedsRedraw = true;
     scatterplot.set({ colorBy: 'valueA', pointColor: cmap });
-    scatterplot.draw({ x, y, z, w: zeroArray }).then(() => { redrawEdges(); });
+    await scatterplot.draw({ x, y, z, w: zeroArray }, { preventFilterReset: true });
   } else {
     const mapping = buildContinuousMapping(col.values, cmap);
     edgeNeedsRedraw = true;
     scatterplot.set({ colorBy: 'valueB', pointColor: mapping.cmap });
-    scatterplot.draw({ x, y, z: zeroArray, w: mapping.w }).then(() => { redrawEdges(); });
+    await scatterplot.draw({ x, y, z: zeroArray, w: mapping.w }, { preventFilterReset: true });
   }
   updateLegend(columnName, col);
+  updateEdgeDeltas();
 }
 
 function escapeHtml(s) {
@@ -2239,7 +2261,8 @@ function formatValueText(val, columnName = '') {
   }
   if (typeof val === 'number') {
     if (Number.isInteger(val)) return val.toLocaleString();
-    return parseFloat(val.toFixed(3)).toString();
+    if (Math.abs(val) < 0.001) return val.toExponential(2);
+    return Number(val.toFixed(3)).toString();
   }
   return String(val);
 }
@@ -2330,6 +2353,11 @@ let suppressProgrammaticTooltip = false;
 canvas.addEventListener('mousemove', (e) => { mouseX = e.clientX; mouseY = e.clientY; });
 
 function showTooltip(idx) {
+  if (!inspectorData) {
+    loadInspectorData().then(() => {
+      if (inspectorData && hoveredPointIndex === idx && tooltip.classList.contains('visible')) showTooltip(idx);
+    });
+  }
   let label = 'Point ' + idx;
   for (const name of labelOptions) {
     const col = columns[name];
@@ -2409,6 +2437,8 @@ colorSelect.addEventListener('change', (e) => {
   applyColor(e.target.value);
 });
 
+{% include 'map_tools.html.j2' %}
+
 // Initial render
 updateProgress(95, 'Rendering...');
 await applyColor(initialColor || '');
@@ -2417,7 +2447,7 @@ redrawEdges();
 updateProgress(100, 'Complete!');
 setTimeout(() => { loading.classList.add('hidden'); }, 200);
 
-console.log('Loaded ' + n.toLocaleString() + ' points (server mode)');
+console.log('Loaded ' + n.toLocaleString() + ' points');
 
 // ============================================
 // Card Stack System (single-click pinned cards)
@@ -2489,7 +2519,7 @@ function updateWorkspaceLayout() {
   const root = document.documentElement;
   const openToolPanel = document.querySelector('.side-panel.open');
   const compactLayout = window.innerWidth <= 640;
-  const inspectorOpen = root.classList.contains('inspector-open');
+  const inspectorOpen = root.classList.contains('inspector-open') && !root.classList.contains('s3d-selecting');
   const toolPanelWidth = openToolPanel ? openToolPanel.getBoundingClientRect().width : 0;
   const inspectorWidth = inspectorOpen
     ? (cardStack.getBoundingClientRect().width || cardWidth)
@@ -2511,7 +2541,9 @@ function updateWorkspaceLayout() {
   if (exportVisible) exportEl.setAttribute('aria-hidden', String(suppressExport));
 
   if (!compactLayout && (toolPanelWidth > 0 || inspectorWidth > 0)) {
-    const workspaceCenter = (toolPanelWidth + window.innerWidth - inspectorWidth) / 2;
+    const center = (toolPanelWidth + window.innerWidth - inspectorWidth) / 2;
+    const margin = toolbarEl.offsetWidth / 2 + 10;
+    const workspaceCenter = Math.max(margin, Math.min(window.innerWidth - margin, center));
     toolbarEl.style.left = workspaceCenter + 'px';
   } else {
     toolbarEl.style.removeProperty('left');
@@ -2587,6 +2619,8 @@ function startCardResize(e) {
 }
 
 function getLabel(idx) {
+  const title = columns[metadata.card?.titleColumn]?.values[idx] ?? columns[metadata.proteinColumn]?.values[idx];
+  if (title != null && title !== '') return String(title);
   for (const name of labelOptions) {
     const col = columns[name];
     if (col && col.values[idx] !== undefined) {
@@ -2684,7 +2718,7 @@ function renderTreeRow(anchorIdx, rowIdx, propertyColumns, options = {}) {
   let attrs = ' data-neighbor="' + rowIdx + '"';
   if (options.hoverFrom !== undefined) attrs += ' data-hover-from="' + options.hoverFrom + '"';
 
-  let html = '<div class="neighbor-row" role="listitem"' + attrs + '>';
+  let html = '<div class="neighbor-row' + (Structure3D.available() ? ' protein-row' : '') + '" role="listitem"' + attrs + '>';
   html += '<button type="button" class="neighbor-main' + (options.step === undefined ? '' : ' with-step') +
     '" data-neighbor-navigate="' + rowIdx + '" aria-label="Open ' +
     escapeHtml(truncatePlainText(getLabel(rowIdx), 50)) + '">';
@@ -2709,6 +2743,10 @@ function renderTreeRow(anchorIdx, rowIdx, propertyColumns, options = {}) {
   }
   html += '</span></button>';
   if (options.compare) {
+    if (Structure3D.available() && nEdges < n && adjacencyOffsets[rowIdx + 1] - adjacencyOffsets[rowIdx] > 1) {
+      html += '<button type="button" class="neighbor-compare" data-branch="' + rowIdx +
+        '" title="View structures beyond this edge, starting at this neighbor">Branch</button>';
+    }
     html += '<button type="button" class="neighbor-compare' + (comparisonIndex === rowIdx ? ' active' : '') +
       '" data-neighbor-compare="' + rowIdx + '" aria-pressed="' + String(comparisonIndex === rowIdx) +
       '" aria-label="Compare with ' + escapeHtml(truncatePlainText(getLabel(rowIdx), 45)) + '">Compare</button>';
@@ -2778,10 +2816,9 @@ function renderTreeExplorer(idx, cardConfig) {
 }
 
 function renderNeighborBody(idx, neighbors, propertyColumns) {
-  const strongest = Math.round(neighbors[0].similarity * 100);
   let html = '<div class="neighborhood-summary">' + neighbors.length.toLocaleString() +
     (neighbors.length === 1 ? ' connected neighbor' : ' connected neighbors') +
-    ' · strongest ' + strongest + '% similarity' + (edgeWeights ? '' : ' (map estimate)') + '</div>';
+    (edgeWeights ? ' · edge distance' : ' · 2D map length') + '</div>';
   html += renderComparisonView(idx, comparisonIndex, propertyColumns);
   html += '<div class="neighbor-list" role="list">';
 
@@ -2789,7 +2826,7 @@ function renderNeighborBody(idx, neighbors, propertyColumns) {
   const visible = expanded ? neighbors : neighbors.slice(0, MAX_VISIBLE_NEIGHBORS);
   for (const neighbor of visible) {
     html += renderTreeRow(idx, neighbor.idx, propertyColumns, {
-      badge: Math.round(neighbor.similarity * 100) + '%',
+      badge: Number(neighbor.distance.toPrecision(3)).toString(),
       compare: true,
     });
   }
@@ -2982,9 +3019,39 @@ let mouseDownPos = null;
 const DRAG_THRESHOLD = 5;
 
 canvas.addEventListener('mousedown', (e) => {
-  mouseDownPos = { x: e.clientX, y: e.clientY };
+  mouseDownPos = { x: e.clientX, y: e.clientY, lasso: canvas.classList.contains('lasso-mode') || e.shiftKey };
 });
 
+{% if has_structures %}
+// Own protein clicks before the renderer merges them with tree highlights.
+// On touch screens a tap can arrive without a preceding hover.
+canvas.addEventListener('click', (e) => {
+  if (!mouseDownPos || e.button !== 0) return;
+  const down = mouseDownPos;
+  mouseDownPos = null;
+  if (down.lasso || e.shiftKey || Math.hypot(e.clientX-down.x,e.clientY-down.y) > DRAG_THRESHOLD) return;
+  let idx = scatterplot.get('hoveredPoint') ?? -1;
+  if (e.pointerType === 'touch') hideTooltip();
+  if (e.pointerType === 'touch' && idx < 0) {
+    let best = 18;
+    // Fallback for near misses. Apply the live scales once per axis, not
+    // the renderer's per-point matrix transform on every visible point.
+    const [x0,x1] = edgeXScale.domain(), [y0,y1] = edgeYScale.domain();
+    const sx = canvas.clientWidth / (x1-x0), sy = canvas.clientHeight / (y1-y0);
+    const px = x0 + e.clientX/sx, py = y1 - e.clientY/sy;
+    for (let i=0; i<n; i++) {
+      const dx = (x[i]-px)*sx;
+      if (Math.abs(dx) >= best || (filterMask && !filterMask[i])) continue;
+      const dist = Math.hypot(dx,(y[i]-py)*sy);
+      if (dist < best) { best = dist; idx = i; }
+    }
+  }
+  if (idx < 0) return;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+  if (!Structure3D.selectForComparison(idx, e.metaKey || e.ctrlKey)) openPointInspector(idx);
+}, true);
+{% else %}
 canvas.addEventListener('mouseup', (e) => {
   if (!mouseDownPos) return;
 
@@ -2993,15 +3060,22 @@ canvas.addEventListener('mouseup', (e) => {
   const distance = Math.sqrt(dx * dx + dy * dy);
   mouseDownPos = null;
 
-  if (distance > DRAG_THRESHOLD) return;
+  if (distance > DRAG_THRESHOLD || canvas.classList.contains('lasso-mode')) return;
   if (e.shiftKey || e.ctrlKey || e.metaKey) return;
   if (hoveredPointIndex < 0) return;
 
   openPointInspector(hoveredPointIndex);
 });
+{% endif %}
 
 function openPointInspector(idx, { replace = false } = {}) {
   if (!Number.isInteger(idx) || idx < 0 || idx >= n) return;
+  if ([metadata.smilesColumn, metadata.imagesColumn, ...labelOptions].some(name => name && !columns[name])) {
+    loadInspectorData().then(() => {
+      if (pinnedCards[currentCardIndex] === idx) rerenderCardPreservingScroll();
+    });
+  }
+  if (Structure3D.picking?.() && Structure3D.selectForComparison(idx, false)) return;
   const previousIdx = pinnedCards[currentCardIndex];
   if (previousIdx !== idx) comparisonIndex = -1;
   if (replace) pinnedCards.length = 0;
@@ -3122,7 +3196,7 @@ function renderCardStack() {
 
   // Structure container placeholder (only if SMILES or protein data exists)
   if (metadata.smilesColumn || metadata.proteinColumn || metadata.structures3dColumn) {
-    html += '<div class="card-section-label">Structure</div>';
+    if (metadata.smilesColumn || comparisonIndex < 0) html += '<div class="card-section-label">Structure</div>';
     html += '<div class="card-structure-container hidden" id="card-structure"></div>';
   }
   // Image container placeholder (only if images data exists)
@@ -3252,6 +3326,13 @@ function renderCardStack() {
       ).catch(() => {});
     });
   });
+  cardStack.querySelectorAll('[data-branch]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const count = treeBfs(Number(btn.dataset.branch), idx);
+      const branch = Array.from(bfsOrder.subarray(0, count)).filter(i => !filterMask || filterMask[i]);
+      Structure3D.gallery(branch, idx);
+    });
+  });
   cardStack.querySelectorAll('[data-neighbor-compare]').forEach(btn => {
     btn.addEventListener('click', () => {
       const neighborIdx = Number(btn.dataset.neighborCompare);
@@ -3304,21 +3385,38 @@ const exportCloseBtn = document.getElementById('export-close');
 
 let selectedIndices = [];
 
-// Build column checkboxes (fetch all label columns first)
-async function buildExportColumns() {
+{{ sar.runtime() }}
+
+// Build from metadata. Fetch values only when the user exports.
+const exportStatus = document.getElementById('export-status');
+function buildExportColumns() {
   let html = '';
-  for (const name of labelOptions) {
-    const col = await fetchColumn(name);
-    if (!col) continue;
-    html += '<label><input type="checkbox" value="' + escapeHtml(name) + '" checked> ' + escapeHtml(getColumnDisplayName(name)) + '</label>';
+  const names = new Set([...labelOptions, ...layoutOptions, ...(metadata.filters || []), metadata.smilesColumn]);
+  for (const name of names) {
+    if (!columnMeta[name]) continue;
+    const checked = labelOptions.includes(name) || !labelOptions.length ? ' checked' : '';
+    html += '<label><input type="checkbox" value="' + escapeHtml(name) + '"' + checked + '> ' + escapeHtml(getColumnDisplayName(name)) + '</label>';
   }
   exportColumns.innerHTML = html;
 }
 buildExportColumns();
 
+const structureGallery = document.getElementById('structure-gallery');
+structureGallery.addEventListener('click', () => Structure3D.gallery(Array.from(selectedIndices)));
+
+const structurePair = document.getElementById('structure-pair');
+structurePair.onclick = () => {
+  if (selectedIndices.length === 2) Structure3D.setPicks(Array.from(selectedIndices));
+  else Structure3D.gallery(Array.from(selectedIndices), undefined, true);
+};
+
 function showExportPanel(indices) {
+  structurePair.hidden = !Structure3D.available() || indices.length < 2;
+  structureGallery.hidden = !Structure3D.available();
   selectedIndices = indices;
-  exportTitle.textContent = indices.length.toLocaleString() + ' points selected';
+  exportStatus.textContent = '';
+  summarizeSelection();
+  exportTitle.textContent = indices.length.toLocaleString() + (indices.length === 1 ? ' point selected' : ' points selected');
   exportPanel.classList.remove('hidden');
   exportPanel.setAttribute('aria-hidden', 'false');
   updateWorkspaceLayout();
@@ -3326,12 +3424,15 @@ function showExportPanel(indices) {
 
 function hideExportPanel() {
   selectedIndices = [];
+  summarizeSelection();
   exportPanel.classList.add('hidden');
   exportPanel.setAttribute('aria-hidden', 'true');
   updateWorkspaceLayout();
 }
 
+scatterplot.subscribe('deselect', () => { if (!Structure3D.picking?.()) hideExportPanel(); });
 scatterplot.subscribe('select', (selection) => {
+  if (Structure3D.picking?.()) return;
   const indices = selection.points || selection;
   // A traced path is a result worth exporting, so that mode falls through to
   // the export panel. Neighbour focus does not: it selects a handful of points
@@ -3340,7 +3441,7 @@ scatterplot.subscribe('select', (selection) => {
     hideExportPanel();
     return;
   }
-  if (Array.isArray(indices) && indices.length > 1) {
+  if (Array.isArray(indices) && (indices.length > 1 || (lassoInProgress && indices.length))) {
     showExportPanel(indices);
   } else {
     hideExportPanel();
@@ -3357,12 +3458,23 @@ function getSelectedColumns() {
 
 async function exportData(separator, extension) {
   const colNames = getSelectedColumns();
-  if (colNames.length === 0 || selectedIndices.length === 0) return;
-
-  // Ensure all selected columns are fetched
-  for (const name of colNames) {
-    await fetchColumn(name);
+  const indices = selectedIndices;
+  if (!indices.length) return;
+  if (!colNames.length) {
+    exportStatus.textContent = 'Choose at least one column to export.';
+    return;
   }
+  exportStatus.textContent = 'Preparing export…';
+  try {
+    for (const name of colNames) {
+      if (!await fetchColumn(name)) throw new Error(name);
+      if (indices !== selectedIndices) return;
+    }
+  } catch {
+    if (indices === selectedIndices) exportStatus.textContent = 'Could not load all columns. Retry the export.';
+    return;
+  }
+  exportStatus.textContent = '';
 
   const rows = [colNames.join(separator)];
 
@@ -3396,10 +3508,12 @@ async function exportData(separator, extension) {
 exportCsvBtn.addEventListener('click', () => exportData(',', 'csv'));
 exportTsvBtn.addEventListener('click', () => exportData('\\t', 'tsv'));
 exportClearBtn.addEventListener('click', () => {
+  if (Structure3D.picking?.()) return Structure3D.setPicks([]);
   scatterplot.select([]);
   hideExportPanel();
 });
 exportCloseBtn.addEventListener('click', () => {
+  if (Structure3D.picking?.()) return Structure3D.setPicks([]);
   hideExportPanel();
 });
 
@@ -3411,7 +3525,8 @@ document.addEventListener('keydown', (e) => {
       currentCardIndex = 0;
       renderCardStack();
     }
-    if (searchMatches.length > 0) {
+    if (lassoButton.classList.contains('active')) setLasso(false);
+    if (smartsWorker || searchMatches.length > 0) {
       clearSearch();
     }
   }
@@ -3439,48 +3554,17 @@ let searchRequestId = 0;
 let searchDebounceTimer = null;
 const MAX_VISIBLE_SEARCH_RESULTS = 75;
 
-// Populate search column dropdown with string columns
-async function buildSearchColumnOptions() {
-  searchColumn.innerHTML = '';
-  const searchList = metadata.search || null;
-
-  if (searchList && searchList.length > 0) {
-    // Use explicit search column list from Python
-    for (const name of searchList) {
-      const col = await fetchColumn(name);
-      if (!col) continue;
-      const opt = document.createElement('option');
-      opt.value = name;
-      opt.textContent = getColumnDisplayName(name);
-      searchColumn.appendChild(opt);
-    }
-  } else {
-    // Fall back to all string label columns
-    for (const name of labelOptions) {
-      const col = await fetchColumn(name);
-      if (!col) continue;
-      const firstVal = col.values[0];
-      if (typeof firstVal !== 'string') continue;
-
-      const opt = document.createElement('option');
-      opt.value = name;
-      opt.textContent = getColumnDisplayName(name);
-      searchColumn.appendChild(opt);
-    }
-    // Add SMILES column if present and not already in labelOptions
-    const smilesCol = metadata.smilesColumn;
-    if (smilesCol && !labelOptions.includes(smilesCol)) {
-      const col = await fetchColumn(smilesCol);
-      if (col && typeof col.values[0] === 'string') {
-        const opt = document.createElement('option');
-        opt.value = smilesCol;
-        opt.textContent = getColumnDisplayName(smilesCol) + ' (SMILES)';
-        searchColumn.appendChild(opt);
-      }
-    }
-  }
+const selectResults = document.getElementById('search-select');
+const searchNames = metadata.search?.length ? metadata.search : labelOptions.filter(name =>
+  columnMeta[name]?.dtype === 'string' || columnMeta[name]?.dictionary);
+for (const name of searchNames) {
+  if (columnMeta[name]) searchColumn.add(new Option(getColumnDisplayName(name), name));
 }
-buildSearchColumnOptions();
+if (hasSmiles) {
+  const option = new Option('Substructure (SMARTS)', '__smarts__');
+  option.dataset.smarts = 'true';
+  searchColumn.add(option);
+}
 
 function getSearchResultMeta(idx, searchColumnName) {
   const parts = [];
@@ -3499,6 +3583,7 @@ function getSearchResultMeta(idx, searchColumnName) {
 function updateSearchNavigation() {
   const hasMatches = searchMatches.length > 0;
   searchNav.classList.toggle('hidden', !hasMatches);
+  selectResults.hidden = !hasMatches;
   searchPosition.textContent = activeSearchPosition >= 0
     ? (activeSearchPosition + 1).toLocaleString() + ' / ' + searchMatches.length.toLocaleString()
     : searchMatches.length.toLocaleString();
@@ -3512,7 +3597,7 @@ function renderSearchResultList() {
     updateSearchNavigation();
     return;
   }
-  const colName = searchColumn.value;
+  const colName = isSmartsSearch() ? (galleryLabel || metadata.smilesColumn) : searchColumn.value;
   const col = columns[colName];
   const visibleMatches = searchMatches.slice(0, MAX_VISIBLE_SEARCH_RESULTS);
   let html = '';
@@ -3535,7 +3620,7 @@ function activateSearchMatch(position) {
   const nextPosition = Math.max(0, Math.min(searchMatches.length - 1, position));
   activeSearchPosition = nextPosition;
   const idx = searchMatches[nextPosition];
-  scatterplot.select([idx]);
+  if (!Structure3D.picking?.()) scatterplot.select([idx]);
   scatterplot.zoomToLocation(
     [x[idx], y[idx]],
     0.08,
@@ -3544,36 +3629,54 @@ function activateSearchMatch(position) {
   openPointInspector(idx, { replace: true });
   renderSearchResultList();
   searchResultList.querySelector('[data-position="' + nextPosition + '"]')?.scrollIntoView({ block: 'nearest' });
-  if (window.innerWidth <= 640 && panels.search?.classList.contains('open')) {
+  if ((window.innerWidth <= 640 || Structure3D.picking?.()) && panels.search?.classList.contains('open')) {
     togglePanel('search');
   }
 }
 
-function resetSearchResults(message = '') {
+function resetSearchResults(message = '', clearSelection = true) {
   searchMatches = [];
   activeSearchPosition = -1;
   searchResults.textContent = message;
   searchResultList.innerHTML = '';
   updateSearchNavigation();
-  scatterplot.select([]);
+  if (clearSelection && !Structure3D.picking?.()) scatterplot.select([]);
 }
 
+// Result navigation must never reopen points excluded by a later filter.
+let searchScope = null;
+function invalidateSearchScope() {
+  if (searchMatches.length && searchScope !== filteredIndices) {
+    resetSearchResults('Filters changed. Search again.', false);
+  }
+}
+scatterplot.subscribe('filter', invalidateSearchScope);
+scatterplot.subscribe('unfilter', invalidateSearchScope);
+
 async function performSearch({ activateFirst = false } = {}) {
-  const requestId = ++searchRequestId;
-  const colName = searchColumn.value;
+  cancelPendingSearch();
+  const requestId = searchRequestId;
+  const colName = isSmartsSearch() ? metadata.smilesColumn : searchColumn.value;
   const query = searchInput.value.trim();
   const partial = partialMatchCheckbox.checked;
 
   if (!query || !colName) {
-    resetSearchResults(query ? 'Choose a search column' : 'Type at least 2 characters');
+    resetSearchResults(query ? 'Choose a search column' : isSmartsSearch() ? 'Enter SMARTS' : 'Type at least 2 characters');
     return [];
   }
 
   searchResults.textContent = 'Searching\u2026';
-  const col = await fetchColumn(colName);
+  const col = await fetchColumn(colName).catch(() => null);
   if (requestId !== searchRequestId) return [];
   if (!col) {
     resetSearchResults('Column not found');
+    return [];
+  }
+
+  if (isSmartsSearch()) {
+    resetSearchResults('', false);
+    if (galleryLabel) await fetchColumn(galleryLabel).catch(() => null);
+    if (requestId === searchRequestId) searchSmarts(query, col.values);
     return [];
   }
 
@@ -3582,7 +3685,9 @@ async function performSearch({ activateFirst = false } = {}) {
   if (!col._searchText) {
     col._searchText = Array.from(col.values, value => String(value ?? '').toLowerCase());
   }
-  for (let i = 0; i < col._searchText.length; i++) {
+  const total = filteredIndices ? filteredIndices.length : col._searchText.length;
+  for (let pos = 0; pos < total; pos++) {
+    const i = filteredIndices ? filteredIndices[pos] : pos;
     const valLower = col._searchText[i];
     if (partial) {
       if (valLower.includes(queryLower)) matches.push(i);
@@ -3591,29 +3696,53 @@ async function performSearch({ activateFirst = false } = {}) {
     }
   }
 
+  showSearchMatches(matches, activateFirst);
+  return matches;
+}
+
+function selectSearchResults() {
+  if (Structure3D.picking?.()) Structure3D.setPicks([], false);
+  if (treeFocusMode !== 'off') setTreeFocus('off', -1);
+  const visible = searchMatches.slice();
+  scatterplot.select(visible, { preventEvent: true });
+  if (visible.length) showExportPanel(visible);
+  else hideExportPanel();
+}
+
+function showSearchMatches(matches, activateFirst, skipped = 0) {
+  searchScope = filteredIndices;
   searchMatches = matches;
   activeSearchPosition = -1;
 
   if (matches.length === 0) {
     searchResults.textContent = 'No results';
-    scatterplot.select([]);
+    if (!Structure3D.picking?.()) scatterplot.select([]);
   } else {
     searchResults.textContent = matches.length.toLocaleString() + (matches.length === 1 ? ' result' : ' results');
-    scatterplot.select(matches.length <= 5000 ? matches : []);
+    if (isSmartsSearch()) selectSearchResults();
+    else if (!Structure3D.picking?.()) scatterplot.select(matches.length <= 5000 ? matches.slice() : []);
   }
+  if (skipped) searchResults.textContent += ' · ' + skipped.toLocaleString() + ' skipped';
   renderSearchResultList();
   if (activateFirst && matches.length > 0) activateSearchMatch(0);
-  return matches;
 }
 
 function clearSearch() {
-  searchRequestId++;
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+  cancelPendingSearch();
   searchInput.value = '';
-  resetSearchResults('Type at least 2 characters');
+  resetSearchResults(isSmartsSearch() ? 'Enter SMARTS and press Search' : 'Type at least 2 characters');
 }
 
-searchBtn.addEventListener('click', () => performSearch({ activateFirst: true }));
+selectResults.addEventListener('click', () => {
+  selectSearchResults();
+  if (window.innerWidth <= 700) togglePanel('search');
+});
+searchBtn.addEventListener('click', () => {
+  if (smartsWorker) {
+    cancelPendingSearch();
+    resetSearchResults('Search cancelled', false);
+  } else performSearch({ activateFirst: true });
+});
 searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
@@ -3627,7 +3756,11 @@ searchInput.addEventListener('keydown', (e) => {
   }
 });
 searchInput.addEventListener('input', () => {
-  if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+  cancelPendingSearch();
+  if (isSmartsSearch()) {
+    resetSearchResults('Press Search to match visible structures', false);
+    return;
+  }
   const query = searchInput.value.trim();
   if (query.length < 2) {
     resetSearchResults(query ? 'Type one more character' : 'Type at least 2 characters');
@@ -3635,9 +3768,17 @@ searchInput.addEventListener('input', () => {
   }
   searchDebounceTimer = setTimeout(() => performSearch(), 220);
 });
-searchColumn.addEventListener('change', () => {
-  if (searchInput.value.trim()) performSearch();
-});
+function updateSearchMode() {
+  cancelPendingSearch();
+  const smarts = isSmartsSearch();
+  partialMatchCheckbox.parentElement.hidden = smarts;
+  searchInput.placeholder = smarts ? 'Enter SMARTS' : 'Type to search...';
+  if (smarts) resetSearchResults('Press Search to match visible structures', false);
+  else if (searchInput.value.trim()) performSearch();
+  else resetSearchResults('Type at least 2 characters');
+}
+searchColumn.addEventListener('change', updateSearchMode);
+if (isSmartsSearch()) updateSearchMode();
 partialMatchCheckbox.addEventListener('change', () => {
   if (searchInput.value.trim()) performSearch();
 });
@@ -3721,13 +3862,9 @@ async function buildFilterSidebar() {
 }
 
 function buildCatSection(colName, col, container) {
-  const counts = new Map();
-  for (let i = 0; i < col.values.length; i++) {
-    const v = String(col.values[i]);
-    counts.set(v, (counts.get(v) || 0) + 1);
-  }
+  const counts = categoryCounts(colName, col, null);
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const maxCount = sorted[0][1];
+  const maxCount = sorted[0]?.[1] || 0;
   const showLimit = 15;
   const shown = sorted.slice(0, showLimit);
   const otherEntries = sorted.slice(showLimit);
@@ -3761,29 +3898,27 @@ function buildCatSection(colName, col, container) {
 
   filterState[colName] = {
     type: 'cat', selected: null,
-    allValues: sorted,
+    counts, otherCount, rows: container.querySelectorAll('.fs-bar-row'),
     otherValues: new Set(otherEntries.map(([v]) => v)),
     maxCount,
   };
 }
 
 function buildNumSection(colName, col, container) {
-  const vals = [];
-  for (let i = 0; i < col.values.length; i++) {
-    const v = Number(col.values[i]);
-    if (Number.isFinite(v)) vals.push(v);
+  let dataMin = Infinity, dataMax = -Infinity;
+  for (const value of col.values) {
+    if (!Number.isFinite(value)) continue;
+    dataMin = Math.min(dataMin, value);
+    dataMax = Math.max(dataMax, value);
   }
-  if (vals.length === 0) return;
-
-  vals.sort((a, b) => a - b);
-  const dataMin = vals[0];
-  const dataMax = vals[vals.length - 1];
+  if (!Number.isFinite(dataMin)) return;
   if (dataMin === dataMax) return;
 
   const numBins = 40;
   const binWidth = (dataMax - dataMin) / numBins;
   const bins = new Array(numBins).fill(0);
-  for (const v of vals) {
+  for (const v of col.values) {
+    if (!Number.isFinite(v)) continue;
     let idx = Math.floor((v - dataMin) / binWidth);
     if (idx >= numBins) idx = numBins - 1;
     bins[idx]++;
@@ -3791,7 +3926,7 @@ function buildNumSection(colName, col, container) {
   const maxBin = Math.max(...bins);
 
   const countLabel = document.createElement('div');
-  countLabel.style.cssText = 'font-size:9px;color:#555;margin-bottom:2px;';
+  countLabel.style.cssText = 'font-size:11px;color:inherit;opacity:0.8;margin-bottom:3px;';
   countLabel.textContent = '\\u2191 Count';
   container.appendChild(countLabel);
 
@@ -3961,7 +4096,7 @@ function toggleCatFilter(colName, value) {
     state.selected.add(value);
   }
 
-  fsSections.querySelectorAll('.fs-bar-row[data-col="' + colName + '"]').forEach(row => {
+  state.rows.forEach(row => {
     const selected = !!state.selected && state.selected.has(row.dataset.value);
     row.classList.toggle('deselected', !!state.selected && !selected);
     row.setAttribute('aria-pressed', String(selected));
@@ -3971,71 +4106,75 @@ function toggleCatFilter(colName, value) {
 }
 
 async function applyAllFilters() {
-  let indices = null;
-
-  for (const [colName, state] of Object.entries(filterState)) {
+  let mask = null;
+  for (const [name, state] of Object.entries(filterState)) {
+    const col = columns[name];
+    if (!col) continue;
     if (state.type === 'cat' && state.selected) {
-      const col = columns[colName];
-      if (!col) continue;
-      const matching = new Set();
-      for (let i = 0; i < col.values.length; i++) {
-        const v = String(col.values[i]);
-        if (state.selected.has(v)) { matching.add(i); }
-        else if (state.selected.has('__other__') && state.otherValues.has(v)) { matching.add(i); }
+      const accepts = value => state.selected.has(String(value)) ||
+        (state.selected.has('__other__') && state.otherValues.has(String(value)));
+      const allowed = col.codes && Uint8Array.from(columnMeta[name].dictionary, accepts);
+      mask ??= new Uint8Array(n).fill(1);
+      for (let i = 0; i < n; i++) {
+        if (mask[i]) mask[i] = allowed ? allowed[col.codes[i]] : accepts(col.values[i]);
       }
-      indices = indices ? indices.filter(i => matching.has(i)) : [...matching];
     } else if (state.type === 'num' && (state.min !== null || state.max !== null)) {
-      const col = columns[colName];
-      if (!col) continue;
-      const matching = new Set();
-      for (let i = 0; i < col.values.length; i++) {
-        const v = Number(col.values[i]);
-        if (!Number.isFinite(v)) continue;
-        if (state.min !== null && v < state.min) continue;
-        if (state.max !== null && v > state.max) continue;
-        matching.add(i);
+      const min = state.min ?? -Infinity, max = state.max ?? Infinity;
+      mask ??= new Uint8Array(n).fill(1);
+      for (let i = 0; i < n; i++) {
+        const v = col.values[i];
+        if (mask[i]) mask[i] = Number.isFinite(v) && v >= min && v <= max;
       }
-      indices = indices ? indices.filter(i => matching.has(i)) : [...matching];
     }
   }
-
-  filteredIndices = indices;
-  if (indices !== null) {
-    scatterplot.filter(indices);
+  filterMask = mask;
+  filteredIndices = null;
+  if (mask) {
+    // regl-scatterplot expects a plain array of sorted indices.
+    filteredIndices = [];
+    for (let i = 0; i < n; i++) if (mask[i]) filteredIndices.push(i);
+    scatterplot.filter(filteredIndices);
   } else {
     scatterplot.unfilter();
   }
-
   updateFilterCount();
   updateBarCounts();
+  updateEdgeDeltas();
+}
+
+function categoryCounts(name, col, mask) {
+  const counts = new Map();
+  if (col.codes) {
+    const dict = columnMeta[name].dictionary;
+    const bins = new Uint32Array(dict.length);
+    for (let i = 0; i < n; i++) if (!mask || mask[i]) bins[col.codes[i]]++;
+    dict.forEach((v, i) => counts.set(String(v), bins[i]));
+  } else {
+    for (let i = 0; i < n; i++) {
+      if (mask && !mask[i]) continue;
+      const value = String(col.values[i]);
+      counts.set(value, (counts.get(value) || 0) + 1);
+    }
+  }
+  return counts;
 }
 
 function updateBarCounts() {
-  const matchSet = filteredIndices ? new Set(filteredIndices) : null;
-
   for (const [colName, state] of Object.entries(filterState)) {
     if (state.type !== 'cat') continue;
     const col = columns[colName];
     if (!col) continue;
 
-    const filteredCounts = new Map();
-    for (let i = 0; i < col.values.length; i++) {
-      if (matchSet && !matchSet.has(i)) continue;
-      filteredCounts.set(String(col.values[i]), (filteredCounts.get(String(col.values[i])) || 0) + 1);
-    }
-
-    fsSections.querySelectorAll('.fs-bar-row[data-col="' + colName + '"]').forEach(row => {
+    const filteredCounts = filterMask ? categoryCounts(colName, col, filterMask) : state.counts;
+    state.rows.forEach(row => {
       const value = row.dataset.value;
       let filteredCount, totalCount;
       if (value === '__other__') {
-        totalCount = [...state.otherValues].reduce((s, v) => {
-          const e = state.allValues.find(([val]) => val === v);
-          return s + (e ? e[1] : 0);
-        }, 0);
-        filteredCount = [...state.otherValues].reduce((s, v) => s + (filteredCounts.get(v) || 0), 0);
+        totalCount = state.otherCount;
+        filteredCount = 0;
+        for (const v of state.otherValues) filteredCount += filteredCounts.get(v) || 0;
       } else {
-        const e = state.allValues.find(([v]) => v === value);
-        totalCount = e ? e[1] : 0;
+        totalCount = state.counts.get(value) || 0;
         filteredCount = filteredCounts.get(value) || 0;
       }
       const bar = row.querySelector('.fs-bar-selected');
@@ -4064,16 +4203,16 @@ function clearAllFilters() {
   fsSections.querySelectorAll('.fs-hist-bar').forEach(b => b.classList.remove('in-brush'));
   fsSections.querySelectorAll('.fs-hist-range').forEach(r => { r.textContent = ''; });
   scatterplot.unfilter();
-  filteredIndices = null;
+  filterMask = filteredIndices = null;
+  updateEdgeDeltas();
+  updateToolbarCount();
   updateFilterCount();
   updateBarCounts();
 }
 
 fsClearAll.addEventListener('click', clearAllFilters);
 
-if (filterColumnNames.length > 0) {
-  buildFilterSidebar();
-}
+let filtersReady;
 
 // ============================================
 // Toolbar Panel System
@@ -4129,7 +4268,10 @@ function togglePanel(name, opts = {}) {
     panel.setAttribute('aria-hidden', 'false');
     if (requestedFocus) panel.dataset.focus = requestedFocus;
     setActivePanelButtons(name);
-    if (name === 'explore') focusExploreSection(requestedFocus);
+    if (name === 'explore') {
+      filtersReady ??= buildFilterSidebar();
+      focusExploreSection(requestedFocus);
+    }
     requestAnimationFrame(() => panel.querySelector('.panel-title')?.focus({ preventScroll: true }));
   }
   updateWorkspaceLayout();
@@ -4261,7 +4403,7 @@ document.addEventListener('keydown', (e) => {
 });
 let helpDismissed = false;
 try { helpDismissed = localStorage.getItem(HELP_STORAGE_KEY) === '1'; } catch (_) { /* Ignore. */ }
-if (!helpDismissed) setTimeout(() => setHelpVisible(true), 450);
+if (!helpDismissed && !location.hash) setTimeout(() => setHelpVisible(true), 450);
 
 // ── Point size slider ──
 {
@@ -4526,41 +4668,11 @@ if (imagesColumn && columnMeta[imagesColumn]) {
   console.log('Images column specified but not found in columns');
 }
 
-// ============================================
-// 3Dmol.js loader (shared by proteins + local structures)
-// ============================================
-let _3dmolLoaded = false;
-let _3dmolPromise = null;
-
-function load3Dmol() {
-  if (_3dmolPromise) return _3dmolPromise;
-  _3dmolPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://3Dmol.org/build/3Dmol-min.js';
-    script.onload = () => { _3dmolLoaded = true; resolve(); };
-    script.onerror = () => reject(new Error('Failed to load 3Dmol.js'));
-    document.head.appendChild(script);
-  });
-  return _3dmolPromise;
-}
-
-function render3DStructure(container, structureData, fmt) {
-  container.innerHTML = '';
-  const viewerDiv = document.createElement('div');
-  viewerDiv.className = 'viewer-3d';
-  viewerDiv.style.position = 'relative';
-  container.appendChild(viewerDiv);
-
-  const viewer = $3Dmol.createViewer(viewerDiv, {
-    backgroundColor: 'rgb(26,26,46)',
-    antialias: true,
-  });
-  viewer.addModel(structureData, fmt);
-  viewer.setStyle({}, { cartoon: { color: 'spectrum' } });
-  viewer.zoomTo();
-  viewer.render();
-  return viewer;
-}
+{% if has_structures %}
+{% set structure_part = 'runtime' %}{% include "structure.html.j2" %}
+{% else %}
+const Structure3D = { available: () => false };
+{% endif %}
 
 // ============================================
 // Protein Rendering (UniProt IDs → AlphaFold)
@@ -4568,8 +4680,7 @@ function render3DStructure(container, structureData, fmt) {
 
 const proteinColumn = metadata.proteinColumn;
 
-if (proteinColumn && columns[proteinColumn]) {
-  const structureCache = new Map();
+if (proteinColumn && columns[proteinColumn] && {% block default_protein_metadata %}true{% endblock %}) {
   const metadataCache = new Map();
 
   // Tooltip: show UniProt ID as clickable link
@@ -4591,50 +4702,6 @@ if (proteinColumn && columns[proteinColumn]) {
       }
     }
   };
-
-  // Resolve AlphaFold CIF URL
-  const cifUrlCache = new Map();
-  async function resolveAlphaFoldUrl(uid) {
-    if (cifUrlCache.has(uid)) return cifUrlCache.get(uid);
-    try {
-      const resp = await fetch('https://alphafold.ebi.ac.uk/api/prediction/' + uid);
-      if (!resp.ok) { cifUrlCache.set(uid, null); return null; }
-      const entries = await resp.json();
-      const entry = Array.isArray(entries) ? entries[0] : entries;
-      const url = entry && entry.cifUrl ? entry.cifUrl : null;
-      cifUrlCache.set(uid, url);
-      return url;
-    } catch (e) { cifUrlCache.set(uid, null); return null; }
-  }
-
-  async function loadProteinStructure(uid, container) {
-    if (structureCache.get(uid) === 'error') {
-      container.innerHTML = '<span class="structure-error">No AlphaFold structure<br>for ' + escapeHtml(uid) + '</span>';
-      return;
-    }
-    container.innerHTML = '<span class="structure-loading">Loading 3D structure...</span>';
-    structureCache.set(uid, 'loading');
-
-    const cifUrl = await resolveAlphaFoldUrl(uid);
-    if (!cifUrl) {
-      container.innerHTML = '<span class="structure-error">No AlphaFold structure<br>for ' + escapeHtml(uid) + '</span>';
-      structureCache.set(uid, 'error');
-      return;
-    }
-
-    try {
-      await load3Dmol();
-      const resp = await fetch(cifUrl);
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      const cifData = await resp.text();
-      render3DStructure(container, cifData, 'cif');
-      structureCache.set(uid, 'loaded');
-    } catch (err) {
-      console.warn('Failed to load structure for', uid, err);
-      container.innerHTML = '<span class="structure-error">Failed to load structure<br>for ' + escapeHtml(uid) + '</span>';
-      structureCache.set(uid, 'error');
-    }
-  }
 
   // Fetch UniProt metadata
   async function fetchUniprotMeta(uid, cardBody) {
@@ -4695,23 +4762,18 @@ if (proteinColumn && columns[proteinColumn]) {
     const card = cards[cards.length - 1];
     if (!card) return;
 
-    const sc = card.querySelector('.card-structure-container');
-    if (sc) {
-      sc.classList.remove('hidden');
-      sc.style.height = '250px';
-      sc.style.background = '#1a1a2e';
-      loadProteinStructure(uid, sc);
-    }
+    // The 3D viewer itself is mounted by Structure3D (structure.html.j2).
     const body = card.querySelector('.card-body') || card;
     fetchUniprotMeta(uid, body);
   });
 
   console.log('Protein rendering enabled for column:', proteinColumn);
-} else if (proteinColumn) {
+} else if (proteinColumn && !columns[proteinColumn]) {
   console.log('Protein column specified but not found in columns');
 }
 
 {% block extra_runtime %}{% endblock %}
+await restoreMapView();
 `;
 
     const runtimeUrl = mkModule(runtime);

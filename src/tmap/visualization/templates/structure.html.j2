@@ -1,0 +1,877 @@
+{#
+  Unified 3D structure viewer (partial).
+
+  Included twice by base.html.j2, selected with `structure_part`:
+    - 'styles'  -> CSS, inside the page <style>
+    - 'runtime' -> JS, inside the runtime module
+
+  One viewer for every structure source:
+    - metadata.structures3dColumn (URL or inline text, PDB / CIF / mmCIF,
+      format detected from the content, gzip tolerated)
+    - metadata.proteinColumn (UniProt accession -> AlphaFold DB mmCIF)
+
+  The runtime part lives inside a JS template literal: no backticks, no
+  dollar-brace, and backslashes must be doubled.
+#}
+{% if structure_part == 'styles' %}
+    {% include "structure_analysis.html.j2" %}
+  {% include "structure_selection.html.j2" %}
+  {% if has_boltz %}{% include "boltz.html.j2" %}{% endif %}
+    /* ── Unified 3D structure viewer ── */
+    .s3d, .s3d-overlay {
+      --s3d-fg: #d7dae0;
+      --s3d-muted: #8a8f98;
+      --s3d-line: rgba(255,255,255,0.10);
+      --s3d-stage: #14151b;
+      --s3d-accent: #8ac4ff;
+      --s3d-active: rgba(74,158,255,0.16);
+      --s3d-panel: #17181d;
+    }
+    [data-theme="light"] .s3d, [data-theme="light"] .s3d-overlay {
+      --s3d-fg: #1d1d1f;
+      --s3d-muted: #6e6e73;
+      --s3d-line: rgba(0,0,0,0.12);
+      --s3d-stage: #ffffff;
+      --s3d-accent: #0066d6;
+      --s3d-active: rgba(0,122,255,0.10);
+      --s3d-panel: #f5f5f7;
+    }
+    .s3d { margin: 0 0 10px; color: var(--s3d-fg); font-size: 11px; }
+    .s3d-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .s3d-modes { display: inline-flex; border: 1px solid var(--s3d-line); border-radius: 6px; overflow: hidden; }
+    .s3d-btn {
+      font: inherit; font-size: 11.5px; line-height: 1; color: var(--s3d-muted);
+      background: transparent; border: 1px solid var(--s3d-line); border-radius: 6px;
+      padding: 6px; cursor: pointer;
+    }
+    .s3d-modes .s3d-btn { border: 0; border-radius: 0; }
+    .s3d-modes .s3d-btn + .s3d-btn { border-left: 1px solid var(--s3d-line); }
+    .s3d-btn:hover { color: var(--s3d-fg); }
+    .s3d-btn[aria-pressed="true"] { color: var(--s3d-accent); background: var(--s3d-active); }
+    .s3d-btn:focus-visible { outline: 2px solid var(--s3d-accent); outline-offset: 1px; }
+    .s3d-btn[hidden] { display: none; }
+    .s3d-spacer { flex: 1; }
+    .s3d-panes { display: grid; grid-template-columns: repeat(var(--s3d-cols, 1), minmax(0, 1fr)); gap: 8px; }
+    .s3d-pane { min-width: 0; display: flex; flex-direction: column; }
+    .s3d-stage {
+      position: relative; height: var(--s3d-height, 240px);
+      background: var(--s3d-stage); border: 1px solid var(--s3d-line);
+      border-radius: 6px; overflow: hidden;
+    }
+    .s3d-picker { position: absolute; top: 8px; left: 8px; color: var(--s3d-fg); background: var(--s3d-panel); border: 1px solid var(--s3d-line); border-radius: 4px; padding: 4px; max-width: 90%; }
+    .s3d-canvas { position: absolute; inset: 0; }
+    .s3d-msg {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      padding: 12px; text-align: center; color: var(--s3d-muted); font-size: 11px; pointer-events: none;
+    }
+    .s3d-pane[data-structure-state="ready"] .s3d-msg { display: none; }
+    .s3d-readout {
+      position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px);
+      padding: 2px 6px; border-radius: 4px; font-size: 11px; font-variant-numeric: tabular-nums;
+      color: var(--s3d-fg); background: var(--s3d-panel); border: 1px solid var(--s3d-line);
+      pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .s3d-readout:empty { display: none; }
+    .s3d-caption { margin-top: 5px; line-height: 1.35; color: var(--s3d-muted); font-size: 11px; }
+    .s3d-caption strong { display: block; color: var(--s3d-fg); font-weight: 600; font-size: 11px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .s3d-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 7px; color: var(--s3d-muted); font-size: 11px; }
+    .s3d-legend:empty { display: none; }
+    .s3d-legend-title { flex-basis: 100%; color: var(--s3d-fg); font-weight: 600; }
+    .s3d-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .s3d-swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+    .s3d-ramp { width: 64px; height: 7px; border-radius: 2px; }
+    .s3d-walk-btn { margin: 0 0 8px; }
+
+    .s3d-overlay {
+      position: fixed; inset: 0; z-index: 1200; display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.55); padding: 24px; box-sizing: border-box;
+    }
+    [data-theme="light"] .s3d-overlay { background: rgba(60,60,67,0.35); }
+    .s3d-overlay-panel {
+      width: min(1280px, 100%); height: min(820px, 100%); display: flex; flex-direction: column;
+      background: var(--s3d-panel); color: var(--s3d-fg); border: 1px solid var(--s3d-line);
+      border-radius: 10px; box-shadow: 0 24px 64px rgba(0,0,0,0.45); padding: 14px 16px 16px; box-sizing: border-box;
+    }
+    .s3d-overlay-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .s3d-overlay-title { font-size: 13px; font-weight: 600; margin-right: auto;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .s3d-walk { display: inline-flex; align-items: center; gap: 6px; }
+    .s3d-walk[hidden] { display: none; }
+    .s3d-walk-pos { font-size: 11px; color: var(--s3d-muted); font-variant-numeric: tabular-nums; min-width: 96px; text-align: center; }
+    .s3d-overlay-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .s3d-overlay .s3d { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; font-size: 12px; }
+    .s3d-overlay .s3d-btn { font-size: 12px; padding: 6px 10px; }
+    .s3d-overlay .s3d-panes { flex: 1; min-height: 0; gap: 12px; }
+    .s3d-overlay .s3d-stage { flex: 1; height: auto; min-height: 0; }
+    .s3d-overlay .s3d-caption, .s3d-overlay .s3d-legend { font-size: 11.5px; }
+    .s3d-overlay .s3d-caption strong { font-size: 13px; }
+    .s3d-overlay .s3d-readout { font-size: 12px; }
+    @media (max-width: 640px) {
+      .s3d-overlay { padding: 4px; }
+      .s3d-overlay-panel { padding: 10px; overflow: auto; }
+      .s3d-overlay-head { flex-wrap: wrap; }
+      .s3d-walk { order: 3; width: 100%; justify-content: center; }
+      .s3d-overlay .s3d-panes { grid-template-columns: 1fr; grid-auto-rows: minmax(180px,1fr); overflow: auto; }
+      .s3d-overlay-title { max-width: 48%; }
+      .s3d-overlay .s3d-btn { padding: 8px 6px; }
+    }
+{% else %}
+// ============================================
+// Unified 3D structure viewer (3Dmol.js)
+// ============================================
+let _3dmolPromise = null;
+
+function load3Dmol() {
+  if (_3dmolPromise) return _3dmolPromise;
+  _3dmolPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://3Dmol.org/build/3Dmol-min.js';
+    script.onload = () => resolve();
+    script.onerror = () => { _3dmolPromise = null; reject(new Error('Failed to load 3Dmol.js')); };
+    document.head.appendChild(script);
+  });
+  return _3dmolPromise;
+}
+
+const Structure3D = (() => {
+  const structColumn = metadata.structures3dColumn || null;
+  const structSource = metadata.structures3dSource || 'url';
+  const formatHint = metadata.structures3dFormat || '';
+  const accessionColumn = metadata.proteinColumn || null;
+
+  const PLDDT_BINS = [
+    { min: 90, color: 0x0053d6, label: 'Very high (≥90)' },
+    { min: 70, color: 0x65cbf3, label: 'Confident (70–90)' },
+    { min: 50, color: 0xffdb13, label: 'Low (50–70)' },
+    { min: -Infinity, color: 0xff7d45, label: 'Very low (< 50)' },
+  ];
+  const B_RAMP = [0x2c5f9e, 0x9aa3ad, 0xd1495b];
+  const CHAIN_COLORS = [0x4a9eff, 0xf28e2b, 0x59a14f, 0xe15759, 0xb07aa1, 0x76b7b2, 0xedc948, 0xff9da7];
+  const LIGAND_CARBON = 0xd6409f;
+  const ELEMENT_COLORS = {
+    N: 0x3b6fd4, O: 0xd9453d, S: 0xc9a227, P: 0xe07b1a, F: 0x3fae5a, CL: 0x3fae5a,
+    BR: 0x8f4a2b, I: 0x6a3d9a, H: 0xbfc3c9, FE: 0xd06b28, MG: 0x4c9f4c, ZN: 0x7d80b0,
+    CA: 0x5a9e5a, NA: 0x8a63c9, K: 0x8a63c9, MN: 0x9c7ac7, CU: 0xc88033,
+  };
+  // HETATM records that are solvent or modified residues, not ligands.
+  const NON_LIGAND = ['HOH', 'WAT', 'DOD', 'H2O', 'MSE'];
+  const LIGAND_SEL = { hetflag: true, not: { resn: NON_LIGAND } };
+  const ligandChoices = new Map();
+  const MODES = ['plddt', 'chain', 'spectrum'];
+  const TEXT_CACHE_MAX = 48;
+
+  const textCache = new Map();
+  const accessionUrlCache = new Map();
+  const groups = new Set();
+  const preferred = MODES.includes(metadata.structures3dColor) ? metadata.structures3dColor : null;
+  let userMode = null;
+  let userPocket = false;
+
+  function available() {
+    return Boolean((structColumn && columnMeta[structColumn]) || (accessionColumn && columnMeta[accessionColumn]));
+  }
+
+  function hex(n) { return '#' + n.toString(16).padStart(6, '0'); }
+  function isLight() { return document.documentElement.dataset.theme === 'light'; }
+  function stageColor() { return isLight() ? 0xffffff : 0x14151b; }
+
+  async function cellValue(name, idx) {
+    const col = columns[name] || await fetchColumn(name);
+    if (!col) return null;
+    let v = col.values[idx];
+    if (col.dictionary && typeof v === 'number') v = col.dictionary[v];
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  }
+
+  async function alphaFoldUrl(uid) {
+    if (accessionUrlCache.has(uid)) return accessionUrlCache.get(uid);
+    let url = null;
+    try {
+      const resp = await fetch('https://alphafold.ebi.ac.uk/api/prediction/' + encodeURIComponent(uid));
+      if (resp.ok) {
+        const entries = await resp.json();
+        const entry = Array.isArray(entries) ? entries[0] : entries;
+        url = (entry && (entry.cifUrl || entry.pdbUrl)) || null;
+      }
+    } catch (err) { url = null; }
+    accessionUrlCache.set(uid, url);
+    return url;
+  }
+
+  // Where the structure of a point comes from, or null when it has none.
+  async function resolve(idx) {
+    if (structColumn && columnMeta[structColumn]) {
+      const v = await cellValue(structColumn, idx);
+      if (!v) return null;
+      if (structSource === 'url') return { key: v, url: v };
+      return { key: 'text:' + idx, text: v };
+    }
+    if (accessionColumn && columnMeta[accessionColumn]) {
+      const uid = await cellValue(accessionColumn, idx);
+      if (!uid) return null;
+      const url = await alphaFoldUrl(uid);
+      return url ? { key: url, url: url, predicted: true } : null;
+    }
+    return null;
+  }
+
+  function detectFormat(text, url) {
+    const head = text.slice(0, 4000);
+    if (/^data_/m.test(head) || text.indexOf('_atom_site.') >= 0) return 'cif';
+    if (/^(ATOM  |HETATM|HEADER|CRYST1|REMARK|TITLE |MODEL )/m.test(head)) return 'pdb';
+    if (url && /[.](cif|mmcif)([.]gz)?([?#]|$)/i.test(url)) return 'cif';
+    if (url && /[.](pdb|ent)([.]gz)?([?#]|$)/i.test(url)) return 'pdb';
+    return formatHint === 'cif' || formatHint === 'mmcif' ? 'cif' : 'pdb';
+  }
+
+  // B-factors hold pLDDT only in predicted models; say which one we are showing.
+  function looksPredicted(text) {
+    return /ALPHAFOLD|ESMFOLD|PLDDT/i.test(text.slice(0, 20000));
+  }
+
+  async function fetchText(url) {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const buf = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      if (typeof DecompressionStream === 'undefined') throw new Error('gzip not supported by this browser');
+      const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+      return await new Response(stream).text();
+    }
+    return new TextDecoder().decode(bytes);
+  }
+
+  async function loadData(src) {
+    if (textCache.has(src.key)) {
+      const hit = textCache.get(src.key);
+      textCache.delete(src.key);
+      textCache.set(src.key, hit);
+      return hit;
+    }
+    const text = src.text !== undefined ? src.text : await fetchText(src.url);
+    const data = {
+      text: text,
+      format: detectFormat(text, src.url),
+      predicted: Boolean(src.predicted) || (metadata.structures3dPlddt ?? looksPredicted(text)),
+    };
+    textCache.set(src.key, data);
+    if (textCache.size > TEXT_CACHE_MAX) textCache.delete(textCache.keys().next().value);
+    return data;
+  }
+
+  function computeStats(atoms) {
+    const chainIndex = new Map();
+    const residues = new Set();
+    const ligands = new Map();
+    let caSum = 0, caN = 0, allSum = 0, allN = 0, bMin = Infinity, bMax = -Infinity;
+    for (const a of atoms) {
+      const key = a.chain + ':' + a.resi + ':' + (a.icode || '');
+      if (a.hetflag) {
+        if (!NON_LIGAND.includes(a.resn)) {
+          const id = a.resn + ' ' + (a.chain || '') + ' ' + a.resi + (a.icode || '').trim();
+          if (!ligands.has(id)) ligands.set(id, []);
+          ligands.get(id).push(a.index);
+        }
+        continue;
+      }
+      if (!chainIndex.has(a.chain)) chainIndex.set(a.chain, chainIndex.size);
+      residues.add(key);
+      const b = Number(a.b);
+      if (!Number.isFinite(b)) continue;
+      allSum += b; allN++;
+      if (b < bMin) bMin = b;
+      if (b > bMax) bMax = b;
+      if (a.atom === 'CA' || a.atom === 'P') { caSum += b; caN++; }
+    }
+    return {
+      atoms: atoms.length,
+      chainIndex: chainIndex,
+      residues: residues.size,
+      ligandCount: ligands.size,
+      ligands: [...ligands].sort((a, b) => b[1].length - a[1].length),
+      meanB: caN ? caSum / caN : (allN ? allSum / allN : NaN),
+      bMin: bMin, bMax: bMax,
+    };
+  }
+
+  function plddtColor(atom) {
+    for (const bin of PLDDT_BINS) if (atom.b >= bin.min) return bin.color;
+    return PLDDT_BINS[PLDDT_BINS.length - 1].color;
+  }
+
+  function mix(c1, c2, t) {
+    const ch = (shift) => Math.round(((c1 >> shift) & 255) + (((c2 >> shift) & 255) - ((c1 >> shift) & 255)) * t);
+    return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+  }
+
+  function bFactorColor(stats) {
+    const span = stats.bMax - stats.bMin;
+    return (atom) => {
+      const t = span > 0 ? Math.min(1, Math.max(0, (atom.b - stats.bMin) / span)) : 0;
+      return t < 0.5 ? mix(B_RAMP[0], B_RAMP[1], t * 2) : mix(B_RAMP[1], B_RAMP[2], (t - 0.5) * 2);
+    };
+  }
+
+  function elementColor(carbon) {
+    return (atom) => {
+      const el = String(atom.elem || '').toUpperCase();
+      if (el === 'C') return typeof carbon === 'function' ? carbon(atom) : carbon;
+      return ELEMENT_COLORS[el] !== undefined ? ELEMENT_COLORS[el] : 0x8a8f98;
+    };
+  }
+
+  function stylePane(group, pane) {
+    const viewer = pane.viewer;
+    const stats = pane.stats;
+    let polymerColor = null;
+    if (group.mode === 'plddt') polymerColor = pane.predicted ? plddtColor : bFactorColor(stats);
+    else if (group.mode === 'chain') {
+      polymerColor = (atom) => CHAIN_COLORS[(group.chainIndex.get(atom.chain) || 0) % CHAIN_COLORS.length];
+    }
+    const cartoon = polymerColor
+      ? { colorfunc: polymerColor, thickness: 0.35, arrows: true }
+      : { color: 'spectrum', thickness: 0.35, arrows: true };
+    const sideChains = { radius: 0.14, colorfunc: elementColor(polymerColor || 0x9aa3ad) };
+
+    viewer.setStyle({}, {});
+    // Short peptides have too few residues for a cartoon to say anything.
+    const pocket = group.pocket && stats.ligandCount;
+    pane.picker.hidden = !pocket;
+    const ligand = pocket ? { index: stats.ligands[pane.picker.selectedIndex][1] } : LIGAND_SEL;
+    if (!pocket) viewer.setStyle({ hetflag: false }, stats.residues < 8 ? { cartoon: cartoon, stick: sideChains } : { cartoon: cartoon });
+    viewer.setStyle(ligand, {
+      stick: { radius: 0.24, colorfunc: elementColor(LIGAND_CARBON) },
+      sphere: { scale: 0.26, colorfunc: elementColor(LIGAND_CARBON) },
+    });
+    if (pocket) {
+      const nearby = { hetflag: false, byres: true, within: { distance: 5, sel: ligand } };
+      viewer.setStyle(nearby, { stick: sideChains });
+    }
+    viewer.render();
+  }
+
+  function framePane(group, pane, animate) {
+    if (group.pocket && pane.stats.ligandCount) {
+      const ligand = pane.stats.ligands[pane.picker.selectedIndex];
+      pane.viewer.zoomTo({ index: ligand[1] });
+      pane.viewer.zoom(0.58);
+    } else {
+      pane.viewer.zoomTo({}, animate ? 250 : 0);
+    }
+    pane.viewer.render();
+  }
+
+  function key(color, label) {
+    return '<span class="s3d-key"><span class="s3d-swatch" style="background:' + hex(color) + '"></span>' +
+      escapeHtml(label) + '</span>';
+  }
+
+  function legendHtml(group) {
+    const ready = group.panes.filter(p => p.viewer);
+    if (!ready.length) return '';
+    let html = '';
+    if (group.mode === 'plddt') {
+      if (ready.some(p => p.predicted)) {
+        html += '<span class="s3d-legend-title">pLDDT · local confidence</span>';
+        for (const bin of PLDDT_BINS) html += key(bin.color, bin.label);
+      }
+      if (ready.some(p => !p.predicted)) {
+        html += '<span class="s3d-legend-title">B-factor</span>' +
+          '<span class="s3d-key">low<span class="s3d-ramp" style="background:linear-gradient(90deg,' +
+          B_RAMP.map(hex).join(',') + ')"></span>high</span>';
+      }
+    } else if (group.mode === 'chain') {
+      html += '<span class="s3d-legend-title">Chain</span>';
+      // A given chain ID has the same colour in both panes.
+      const first = group.chainIndex;
+      let shown = 0;
+      for (const [chain, i] of first) {
+        if (shown++ >= 8) break;
+        html += key(CHAIN_COLORS[i % CHAIN_COLORS.length], chain || '(blank)');
+      }
+      if (first.size > 8) html += '<span class="s3d-key">+' + (first.size - 8) + ' more</span>';
+    } else if (!group.pocket || ready.some(p => !p.stats.ligandCount)) {
+      html += '<span class="s3d-legend-title">Sequence position</span>' +
+        '<span class="s3d-key">N-terminus<span class="s3d-ramp" style="background:linear-gradient(90deg,' +
+        '#2b3cff,#19c7c7,#2fd13a,#e8d81a,#ff2b2b)"></span>C-terminus</span>';
+    }
+    if (ready.some(p => p.stats.ligandCount)) {
+      html += key(LIGAND_CARBON, 'Ligand (HETATM) carbons');
+    }
+    return html;
+  }
+
+  function captionHtml(pane) {
+    let html = '<strong title="' + escapeHtml(pane.label) + '">' + escapeHtml(pane.label) + '</strong>';
+    if (!pane.stats) return html;
+    const s = pane.stats;
+    const parts = [];
+    if (s.chainIndex.size) {
+      parts.push(s.chainIndex.size + (s.chainIndex.size === 1 ? ' chain' : ' chains'));
+      parts.push(s.residues.toLocaleString() + ' residues');
+    }
+    if (s.ligandCount) {
+      parts.push(s.ligandCount + (s.ligandCount === 1 ? ' hetero group' : ' hetero groups'));
+    }
+    if (Number.isFinite(s.meanB)) parts.push((pane.predicted ? 'mean pLDDT ' : 'mean B ') + s.meanB.toFixed(1));
+    return html + escapeHtml(parts.join(' · '));
+  }
+
+  function refresh(group) {
+    const ready = group.panes.filter(p => p.viewer);
+    group.chainIndex = new Map();
+    for (const pane of ready) {
+      for (const chain of pane.stats.chainIndex.keys()) {
+        if (!group.chainIndex.has(chain)) group.chainIndex.set(chain, group.chainIndex.size);
+      }
+    }
+    const anyExperimental = ready.some(p => !p.predicted);
+    for (const btn of group.root.querySelectorAll('[data-s3d-mode]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.s3dMode === group.mode));
+      if (btn.dataset.s3dMode === 'plddt' && ready.length) {
+        btn.textContent = anyExperimental ? (ready.some(p => p.predicted) ? 'pLDDT / B' : 'B-factor') : 'pLDDT';
+      }
+    }
+    const pocketBtn = group.root.querySelector('[data-s3d-action="pocket"]');
+    const hasLigand = ready.some(p => p.stats.ligandCount);
+    pocketBtn.hidden = !hasLigand;
+    pocketBtn.setAttribute('aria-pressed', String(group.pocket && hasLigand));
+    group.root.dataset.structureMode = group.mode || '';
+    group.root.dataset.structurePocket = String(Boolean(group.pocket && hasLigand));
+    group.legend.innerHTML = legendHtml(group);
+    for (const pane of group.panes) pane.caption.innerHTML = captionHtml(pane);
+    for (const pane of ready) stylePane(group, pane);
+  }
+
+  function setState(pane, state, message) {
+    pane.el.dataset.structureState = state;
+    pane.msg.textContent = message || '';
+  }
+
+  function disposePane(pane) {
+    if (pane.resizeObserver) pane.resizeObserver.disconnect();
+    if (!pane.viewer) return;
+    try {
+      if (pane.viewer.destroy) { pane.viewer.destroy(); return; }
+      pane.viewer.clear();
+      const canvas = pane.canvas.querySelector('canvas');
+      const gl = canvas && (canvas.getContext('webgl2') || canvas.getContext('webgl'));
+      const lose = gl && gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    } catch (err) { /* context already gone */ }
+    finally { pane.viewer = null; }
+  }
+
+  function disposeGroup(group) {
+    for (const pane of group.panes) disposePane(pane);
+    groups.delete(group);
+  }
+
+  // Cards re-render often and browsers cap live WebGL contexts (about 16), so
+  // viewers whose DOM has been replaced are released before a new one is made.
+  function sweep() {
+    for (const group of Array.from(groups)) if (!group.root.isConnected) disposeGroup(group);
+  }
+
+  async function loadPane(group, pane) {
+    setState(pane, 'loading', 'Loading structure…');
+    try {
+      const src = await resolve(pane.idx);
+      if (!pane.el.isConnected) return;
+      if (!src) { setState(pane, 'empty', 'No structure for this point'); return; }
+      const [data] = await Promise.all([loadData(src), load3Dmol()]);
+      if (!pane.el.isConnected) return;
+      sweep();
+      const viewer = $3Dmol.createViewer(pane.canvas, { backgroundColor: stageColor(), antialias: true });
+      const model = viewer.addModel(data.text, data.format, { doAssembly: false });
+      const stats = computeStats(model.selectedAtoms({}));
+      if (!stats.atoms) throw new Error('no atoms parsed as ' + data.format);
+      pane.viewer = viewer;
+      pane.stats = stats;
+      for (const [id] of stats.ligands) pane.picker.add(new Option(id + ' · 5 Å', id));
+      if (ligandChoices.has(pane.idx)) pane.picker.value = ligandChoices.get(pane.idx);
+      if (pane.picker.selectedIndex < 0 && stats.ligandCount) pane.picker.selectedIndex = 0;
+      pane.picker.onchange = () => {
+        ligandChoices.set(pane.idx, pane.picker.value);
+        stylePane(group, pane);
+        framePane(group, pane, false);
+      };
+      // Only pass the rotation quaternion. Each file keeps its own center and scale.
+      if (group.panes.length === 2) viewer.setViewChangeCallback(view => {
+        if (!group.sync || group.syncing) return;
+        const other = group.panes.find(p => p !== pane).viewer;
+        if (!other) return;
+        group.syncing = true;
+        try { other.setView(other.getView().slice(0, 4).concat(view.slice(4)), true); }
+        finally { group.syncing = false; }
+      });
+      pane.predicted = data.predicted;
+      pane.format = data.format;
+      if (!group.mode) {
+        group.mode = data.predicted ? 'plddt' : (stats.chainIndex.size > 1 ? 'chain' : 'spectrum');
+      }
+      if (stats.atoms <= 40000 && typeof viewer.setHoverable === 'function') {
+        if (typeof viewer.setHoverDuration === 'function') viewer.setHoverDuration(120);
+        viewer.setHoverable({}, true, (atom) => {
+          pane.readout.textContent = (atom.chain ? 'Chain ' + atom.chain + ' · ' : '') + atom.resn + ' ' + atom.resi +
+            (atom.hetflag ? ' · ' + atom.atom : '') +
+            (Number.isFinite(atom.b) ? ' · ' + (pane.predicted ? 'pLDDT ' : 'B ') + Number(atom.b).toFixed(1) : '');
+        }, () => { pane.readout.textContent = ''; });
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        pane.resizeObserver = new ResizeObserver(() => {
+          if (pane.viewer) { pane.viewer.resize(); pane.viewer.render(); }
+        });
+        pane.resizeObserver.observe(pane.stage);
+      }
+      setState(pane, 'ready', '');
+      refresh(group);
+      framePane(group, pane, false);
+    } catch (err) {
+      console.warn('3D structure failed for point', pane.idx, err);
+      setState(pane, 'error', 'Could not load this structure');
+    }
+  }
+
+  // Mount one viewer per point into the container. Two points give a
+  // side-by-side comparison that shares colour mode and pocket toggle.
+  {% include "structure_analysis.html.j2" %}
+  {% include "structure_selection.html.j2" %}
+  {% if has_boltz %}{% include "boltz.html.j2" %}{% endif %}
+
+  function mount(container, points, opts) {
+    opts = opts || {};
+    sweep();
+    const root = document.createElement('div');
+    root.className = 's3d';
+    root.dataset.structureCount = String(points.length);
+    root.style.setProperty('--s3d-cols', String(points.length));
+    if (opts.height) root.style.setProperty('--s3d-height', opts.height + 'px');
+
+    let html = '<div class="s3d-bar"><div class="s3d-modes" role="group" aria-label="Colour by">' +
+      '<button type="button" class="s3d-btn" data-s3d-mode="plddt" title="Colour by the B-factor column: pLDDT for predicted models">pLDDT</button>' +
+      '<button type="button" class="s3d-btn" data-s3d-mode="chain" title="Colour by chain">Chain</button>' +
+      '<button type="button" class="s3d-btn" data-s3d-mode="spectrum" title="Colour from N- to C-terminus">N→C</button></div>' +
+      '<span class="s3d-spacer"></span>' +
+      '<button type="button" class="s3d-btn" data-s3d-action="pocket" aria-pressed="false" hidden ' +
+      'title="Show residues within 5 Å of the ligands as sticks">Pocket</button>' +
+      '<button type="button" class="s3d-btn" data-s3d-action="reset" title="Reset the view">Reset</button>';
+    if (points.length === 1 && !opts.overlay) {
+      html += '<button type="button" class="s3d-btn s3d-compare" data-s3d-action="pick" title="Pick a second point on the map or in Search">Compare with…</button>';
+    }
+    if (points.length === 2) {
+      html += '<button type="button" class="s3d-btn" data-s3d-action="align" title="Superpose two protein chains with TM-align">Superpose</button>';
+    }
+    if (points.length === 2 && opts.overlay) {
+      html += '<button type="button" class="s3d-btn" data-s3d-action="sync" aria-pressed="true" title="Rotate both structures together, without structural alignment">Link rotation</button>';
+    }
+    if (!opts.overlay) {
+      html += '<button type="button" class="s3d-btn" data-s3d-action="expand" title="Open a large viewer">Expand</button>';
+    }
+    html += '</div><div class="s3d-panes"></div><div class="s3d-legend" aria-label="Colour legend"></div>';
+    root.innerHTML = html;
+
+    const group = {
+      root: root,
+      points: points.slice(),
+      panes: [],
+      legend: root.querySelector('.s3d-legend'),
+      mode: opts.mode || userMode || preferred || null,
+      pocket: userPocket,
+      sync: Boolean(opts.overlay),
+      walk: opts.walk || null,
+    };
+    const panesEl = root.querySelector('.s3d-panes');
+    points.forEach((idx, i) => {
+      const el = document.createElement('div');
+      el.className = 's3d-pane';
+      el.dataset.structurePoint = String(idx);
+      el.innerHTML = '<div class="s3d-stage"><div class="s3d-canvas"></div><div class="s3d-msg"></div>' +
+        '<select class="s3d-picker" aria-label="Pocket center" hidden></select><div class="s3d-readout" aria-live="polite"></div></div><div class="s3d-caption"></div>';
+      panesEl.appendChild(el);
+      const prefix = opts.labels && opts.labels[i] ? opts.labels[i] + ' · ' : '';
+      const pane = {
+        idx: idx, el: el,
+        stage: el.querySelector('.s3d-stage'),
+        canvas: el.querySelector('.s3d-canvas'),
+        picker: el.querySelector('.s3d-picker'),
+        msg: el.querySelector('.s3d-msg'),
+        readout: el.querySelector('.s3d-readout'),
+        caption: el.querySelector('.s3d-caption'),
+        label: prefix + truncatePlainText(getLabel(idx), 60),
+        viewer: null, stats: null, predicted: false,
+      };
+      pane.caption.innerHTML = captionHtml(pane);
+      group.panes.push(pane);
+      {% if has_boltz %}boltzControls(pane).catch(err => console.warn("Boltz scores unavailable", err));{% endif %}
+    });
+
+    root.addEventListener('click', (event) => {
+      const btn = event.target.closest('.s3d-btn');
+      if (!btn || !root.contains(btn)) return;
+      if (btn.dataset.s3dMode) {
+        group.mode = userMode = btn.dataset.s3dMode;
+        refresh(group);
+      } else if (btn.dataset.s3dAction === 'align') {
+        superpose(points, opts.candidates || opts.walk);
+      } else if (btn.dataset.s3dAction === 'pick') {
+        setPicks([points[0]]);
+      } else if (btn.dataset.s3dAction === 'sync') {
+        group.sync = !group.sync;
+        btn.setAttribute('aria-pressed', String(group.sync));
+      } else if (btn.dataset.s3dAction === 'pocket') {
+        group.pocket = userPocket = !group.pocket;
+        refresh(group);
+        for (const pane of group.panes) if (pane.viewer) framePane(group, pane, true);
+      } else if (btn.dataset.s3dAction === 'reset') {
+        for (const pane of group.panes) if (pane.viewer) framePane(group, pane, true);
+      } else if (btn.dataset.s3dAction === 'expand') {
+        openOverlay(group.points, { labels: opts.labels, walk: group.walk });
+      }
+    });
+
+    container.appendChild(root);
+    groups.add(group);
+    for (const pane of group.panes) loadPane(group, pane);
+    return group;
+  }
+
+  // ── Expanded viewer: one structure, a pair, or a walk along a tree path ──
+  let overlay = null;
+
+  function closeOverlay() {
+    if (!overlay) return;
+    document.removeEventListener('keydown', overlay.onKey, true);
+    if (overlay.group) disposeGroup(overlay.group);
+    overlay.el.remove();
+    if (overlay.returnFocus && overlay.returnFocus.isConnected) overlay.returnFocus.focus();
+    overlay = null;
+  }
+
+  function renderOverlay() {
+    const o = overlay;
+    if (o.group) { disposeGroup(o.group); o.group.root.remove(); }
+    let points = o.points;
+    let labels = o.labels;
+    if (o.path) {
+      const last = o.path.length - 1;
+      o.step = Math.min(Math.max(0, o.step), Math.max(0, last - 1));
+      points = last >= 1 ? [o.path[o.step], o.path[o.step + 1]] : [o.path[0]];
+      labels = ['Node ' + (o.step + 1), 'Node ' + (o.step + 2)];
+      o.pos.textContent = 'Edge ' + (o.step + 1) + ' of ' + last;
+      o.prev.disabled = o.step <= 0;
+      o.next.disabled = o.step >= last - 1;
+      o.el.dataset.structureStep = String(o.step);
+    }
+    o.title.textContent = o.path ? 'Tree path in 3D'
+      : (points.length > 1 ? 'Side-by-side structures' : truncatePlainText(getLabel(points[0]), 80));
+    o.group = mount(o.body, points, { overlay: true, labels: labels });
+  }
+
+  function openOverlay(points, opts) {
+    opts = opts || {};
+    closeOverlay();
+    const el = document.createElement('div');
+    el.className = 's3d-overlay';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', '3D structure viewer');
+    el.innerHTML = '<div class="s3d-overlay-panel"><div class="s3d-overlay-head">' +
+      '<span class="s3d-overlay-title"></span>' +
+      '<span class="s3d-walk" hidden><button type="button" class="s3d-btn" data-s3d-walk="-1">← Previous</button>' +
+      '<span class="s3d-walk-pos"></span>' +
+      '<button type="button" class="s3d-btn" data-s3d-walk="1">Next →</button></span>' +
+      '<button type="button" class="s3d-btn" data-s3d-overlay="png" title="Download the current view as PNG">Save PNG</button>' +
+      '<button type="button" class="s3d-btn" data-s3d-overlay="close" aria-label="Close viewer">Close</button>' +
+      '</div><div class="s3d-overlay-body"></div></div>';
+    overlay = {
+      el: el,
+      points: points.slice(),
+      labels: opts.labels || null,
+      path: opts.walk && opts.walk.length > 1 ? opts.walk.slice() : null,
+      step: opts.step || 0,
+      group: null,
+      returnFocus: document.activeElement,
+      title: el.querySelector('.s3d-overlay-title'),
+      body: el.querySelector('.s3d-overlay-body'),
+      pos: el.querySelector('.s3d-walk-pos'),
+      prev: el.querySelector('[data-s3d-walk="-1"]'),
+      next: el.querySelector('[data-s3d-walk="1"]'),
+    };
+    // Opening a walk from a pair starts at that pair.
+    if (overlay.path && opts.step === undefined && points.length) {
+      const at = overlay.path.indexOf(points[0]);
+      if (at >= 0) overlay.step = at;
+    }
+    el.querySelector('.s3d-walk').hidden = !overlay.path;
+    el.addEventListener('click', (event) => {
+      if (event.target === el) { closeOverlay(); return; }
+      const btn = event.target.closest('.s3d-btn');
+      if (!btn) return;
+      if (btn.dataset.s3dWalk) { overlay.step += Number(btn.dataset.s3dWalk); renderOverlay(); }
+      else if (btn.dataset.s3dOverlay === 'close') closeOverlay();
+      else if (btn.dataset.s3dOverlay === 'png') savePng(overlay.group);
+    });
+    overlay.onKey = (event) => {
+      if (event.target.closest('dialog')) return;
+      if (event.key === 'Escape') closeOverlay();
+      else if (event.target.tagName === 'SELECT') return;
+      else if (overlay.path && event.key === 'ArrowRight') { overlay.step += 1; renderOverlay(); }
+      else if (overlay.path && event.key === 'ArrowLeft') { overlay.step -= 1; renderOverlay(); }
+      else return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('keydown', overlay.onKey, true);
+    document.body.appendChild(el);
+    renderOverlay();
+    el.querySelector('[data-s3d-overlay="close"]').focus();
+    return overlay;
+  }
+
+  function loadImage(uri) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = uri;
+    });
+  }
+
+  async function savePng(group) {
+    const ready = group ? group.panes.filter(p => p.viewer) : [];
+    if (!ready.length) return;
+    const images = await Promise.all(ready.map(p => loadImage(p.viewer.pngURI())));
+    const scale = images[0].width / Math.max(1, ready[0].stage.clientWidth);
+    const gap = 12 * scale, band = 30 * scale;
+    const canvas = document.createElement('canvas');
+    canvas.width = images.reduce((w, img) => w + img.width, 0) + gap * (images.length - 1);
+    canvas.height = Math.max.apply(null, images.map(img => img.height)) + band;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = hex(stageColor());
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = isLight() ? '#1d1d1f' : '#d7dae0';
+    ctx.font = '600 ' + Math.round(13 * scale) + 'px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    let left = 0;
+    images.forEach((img, i) => {
+      ctx.drawImage(img, left, 0);
+      ctx.fillText(ready[i].label, left + 8 * scale, img.height + band / 2, img.width - 16 * scale);
+      left += img.width + gap;
+    });
+    const link = document.createElement('a');
+    link.download = 'structure-' + ready.map(p => p.idx).join('-') + '.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  // ── Card integration: viewer, neighbour comparison, path walk ──
+  const api = {
+    available: available,
+    picking: () => mapPicks.length > 0,
+    setPicks: setPicks,
+    selectForComparison: selectForComparison,
+    gallery: gallery,
+    superpose: superpose,
+    autoCard: true,
+    mount: mount,
+    openOverlay: openOverlay,
+    closeOverlay: closeOverlay,
+    compare: (a, b) => openOverlay([a, b], { labels: ['Current', 'Neighbor'] }),
+    walk: (path, step) => openOverlay([], { walk: path, step: step || 0 }),
+    setMode: (mode) => {
+      if (!MODES.includes(mode)) return;
+      userMode = mode;
+      for (const group of groups) { group.mode = mode; refresh(group); }
+    },
+    setPocket: (on) => {
+      userPocket = Boolean(on);
+      for (const group of groups) {
+        group.pocket = userPocket;
+        refresh(group);
+        for (const pane of group.panes) if (pane.viewer) framePane(group, pane, false);
+      }
+    },
+    groups: groups,
+  };
+
+  function enhanceCard(card, idx) {
+    const body = card.querySelector('.card-body') || card;
+
+    if (api.autoCard && !card.querySelector('.comparison-view')) {
+      const host = document.createElement('div');
+      host.className = 'card-structure-3d';
+      const anchor = body.querySelector('.card-structure-container');
+      if (anchor) anchor.after(host); else body.prepend(host);
+      mount(host, [idx], {});
+    }
+
+    const comparison = card.querySelector('.comparison-view');
+    if (comparison && comparisonIndex >= 0) {
+      const previews = comparison.querySelector('.comparison-molecules');
+      const host = document.createElement('div');
+      host.className = 'comparison-structures';
+      if (previews) {
+        // Without SMILES or images the previews are bare row numbers; the
+        // viewer captions carry the names instead.
+        if (!previews.querySelector('.neighbor-structure')) previews.style.display = 'none';
+        previews.after(host);
+      } else comparison.appendChild(host);
+      mount(host, [idx, comparisonIndex], { height: 150, labels: ['Current', 'Neighbor'] });
+    }
+
+    const endpoint = card.querySelector('.tree-endpoint');
+    if (endpoint && treeFocusMode === 'path' && pathTargetIndex >= 0) {
+      const path = treePath(idx, pathTargetIndex);
+      if (path.length > 1) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 's3d-btn s3d-walk-btn';
+        btn.textContent = 'Walk this path in 3D';
+        btn.title = 'Step through consecutive structures along the path, two at a time';
+        btn.addEventListener('click', () => api.walk(path, 0));
+        endpoint.after(btn);
+      }
+    }
+  }
+
+  if (available()) {
+    cardStack.addEventListener('cardrendered', (event) => {
+      const cards = cardStack.querySelectorAll('.card');
+      const card = cards[cards.length - 1];
+      if (card) enhanceCard(card, event.detail.idx);
+    });
+    new MutationObserver(sweep).observe(cardStack, { childList: true });
+    new MutationObserver(() => {
+      for (const group of groups) {
+        for (const pane of group.panes) {
+          if (!pane.viewer) continue;
+          pane.viewer.setBackgroundColor(stageColor());
+          pane.viewer.render();
+        }
+      }
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    console.log('3D structure viewer enabled:', structColumn || accessionColumn);
+  }
+
+  window.tmapStructure3D = api;
+  return api;
+})();
+
+// Kept for templates written against the previous helper.
+function render3DStructure(container, structureData, fmt) {
+  container.innerHTML = '';
+  const viewerDiv = document.createElement('div');
+  viewerDiv.className = 'viewer-3d';
+  viewerDiv.style.position = 'relative';
+  container.appendChild(viewerDiv);
+  const viewer = $3Dmol.createViewer(viewerDiv, { backgroundColor: 'rgb(26,26,46)', antialias: true });
+  viewer.addModel(structureData, fmt);
+  viewer.setStyle({}, { cartoon: { color: 'spectrum' } });
+  viewer.zoomTo();
+  viewer.render();
+  return viewer;
+}
+{% endif %}

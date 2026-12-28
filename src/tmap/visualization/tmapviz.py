@@ -16,6 +16,8 @@ import numpy as np
 from matplotlib import colormaps
 from numpy.typing import NDArray
 
+from tmap.visualization.boltz import SCORES, BoltzPrediction, read_boltz_predictions
+
 try:
     from jinja2 import Environment, PackageLoader, select_autoescape
 
@@ -469,8 +471,11 @@ class TmapViz:
         self._structures_3d_column: str | None = None
         self._structures_3d_source: str = "url"
         self._structures_3d_format: str = "pdb"
+        self._structures_3d_plddt: bool | None = None
         self._structures_3d_file_paths: list[Path | None] | None = None
         self._structures_3d_copy_sidecars: bool = False
+        self._boltz: list[BoltzPrediction] = []
+        self._include_pae = False
         self._columns: dict[str, Column] = {}
 
         # Custom hex colormaps registered via add_color_layout(color=[...] or color={...})
@@ -868,7 +873,7 @@ class TmapViz:
     ) -> None:
         """Add a protein ID column for structure visualization.
 
-        Pinned cards show a Mol* 3D structure viewer (lazy-loaded from
+        Pinned cards show a 3Dmol.js structure viewer (lazy-loaded from
         AlphaFold DB) and on-demand UniProt metadata. IDs also appear as
         clickable links.
 
@@ -899,6 +904,7 @@ class TmapViz:
         source: str = "url",
         fmt: str = "pdb",
         name: str = "structure",
+        plddt: bool | None = None,
     ) -> None:
         """Attach per-point 3D molecular structures for the protein template.
 
@@ -924,6 +930,8 @@ class TmapViz:
             values: Per-point URL/path (url) or structure content (text).
                 Use ``""`` or ``None`` for points without structures.
             source: ``"url"`` (default) or ``"text"``.
+            plddt: Whether the B-factor field stores pLDDT. By default the viewer
+                checks the file header for prediction metadata.
             fmt: Structure format — ``"pdb"`` (default) or ``"mmcif"``/``"cif"``.
             name: Column name.
         """
@@ -950,6 +958,7 @@ class TmapViz:
         self._structures_3d_column = name
         self._structures_3d_source = source
         self._structures_3d_format = fmt
+        self._structures_3d_plddt = plddt
         self._structures_3d_file_paths = None
         self._structures_3d_copy_sidecars = False
         self._columns[name] = Column(name, values, "label", "label")
@@ -962,6 +971,7 @@ class TmapViz:
         directory: str | Path = "structures",
         fmt: str = "pdb",
         name: str = "structure",
+        plddt: bool | None = None,
     ) -> None:
         """Attach local PDB/mmCIF files and optionally copy them into outputs.
 
@@ -978,6 +988,8 @@ class TmapViz:
                 relative URLs like ``"structures/1CRN.pdb"``. If False, store
                 the provided path strings unchanged.
             directory: Relative sidecar directory used when ``copy=True``.
+            plddt: Whether the B-factor field stores pLDDT. By default the viewer
+                checks the file header for prediction metadata.
             fmt: Structure format — ``"pdb"`` (default) or ``"mmcif"``/``"cif"``.
             name: Column name.
         """
@@ -989,6 +1001,7 @@ class TmapViz:
                 source="url",
                 fmt=fmt,
                 name=name,
+                plddt=plddt,
             )
             return
 
@@ -1013,9 +1026,61 @@ class TmapViz:
             file_paths.append(src)
             urls.append(path_to_url[key])
 
-        self.add_3d_structures(urls, source="url", fmt=fmt, name=name)
+        self.add_3d_structures(urls, source="url", fmt=fmt, name=name, plddt=plddt)
         self._structures_3d_file_paths = file_paths
         self._structures_3d_copy_sidecars = True
+
+    def add_boltz_predictions(
+        self,
+        predictions: str | Path | Sequence[BoltzPrediction],
+        *,
+        include_pae: bool = True,
+    ) -> None:
+        """Attach existing Boltz outputs, one prediction per map point.
+
+        Passing a directory uses the order of :func:`read_boltz_predictions`.
+        Pass the rows explicitly to match a different point order. Confidence
+        scores become filterable color layouts. Optional PAE matrices are
+        written beside the structures and fetched only on request. Serve
+        the result of write_static() or write_html() over HTTP.
+        """
+        rows = (
+            read_boltz_predictions(predictions)
+            if isinstance(predictions, (str, Path))
+            else list(predictions)
+        )
+        if not rows or (self._points_array is not None and len(rows) != len(self._points_array)):
+            raise ValueError("Provide one Boltz prediction per map point.")
+        scores = {}
+        for key, label in SCORES.items():
+            values = [row.score(key) for row in rows]
+            if any(math.isfinite(v) for v in values):
+                scores[label] = values
+        reserved = {"Boltz model", "structure", "_boltz_details", *scores}
+        conflicts = reserved.intersection(self._columns)
+        if conflicts:
+            raise ValueError(f"Boltz column names already in use: {sorted(conflicts)}")
+
+        self.add_3d_structure_files([row.structure for row in rows], fmt="cif", plddt=True)
+        self.add_label("Boltz model", [row.label for row in rows])
+        for label, values in scores.items():
+            self.add_color_layout(label, values)
+            display = f"{label} (0–1)" if label.endswith("pLDDT") else label
+            self.configure_column(label, display_name=display, format="fixed:3")
+        if self._card_config is None:
+            self.configure_card(title_column="Boltz model", fields=list(scores))
+
+        details = []
+        for row in rows:
+            info = {
+                "pae": include_pae and row.pae is not None,
+                "chains": row.confidence.get("chains_ptm", {}),
+                "pairs": row.confidence.get("pair_chains_iptm", {}),
+            }
+            details.append(json.dumps(_to_json_safe(info), separators=(",", ":")))
+        self._columns["_boltz_details"] = Column("_boltz_details", details, "label", "label")
+        self._boltz = rows
+        self._include_pae = include_pae
 
     def _filter_options(self) -> list[str] | None:
         """Work out which columns the filter panel should show.
@@ -1245,9 +1310,8 @@ class TmapViz:
             s: Source vertex indices for each edge.
             t: Target vertex indices for each edge.
             weights: Optional non-negative distance for each edge. The HTML
-                Neighborhood Explorer converts these distances to similarity
-                scores. When omitted, it estimates similarity from the plotted
-                coordinate distance.
+                Neighborhood Explorer displays these distances directly.
+                When omitted, it shows the 2D map length instead.
 
         Raises:
             ValueError: If arrays differ in length, are not 1-D, or contain
@@ -1654,7 +1718,8 @@ class TmapViz:
             return
 
         copied: set[Path] = set()
-        for src, url in zip(self._structures_3d_file_paths, column.values, strict=True):
+        files = zip(self._structures_3d_file_paths, column.values, strict=True)
+        for i, (src, url) in enumerate(files):
             if src is None or not url:
                 continue
             if not src.exists():
@@ -1666,7 +1731,10 @@ class TmapViz:
             if dest in copied:
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+            if src.resolve() != dest.resolve():
+                shutil.copy2(src, dest)
+            if self._include_pae:
+                self._boltz[i].write_pae(dest.with_name(dest.name + ".pae.gz"))
             copied.add(dest)
 
     def to_html(self, template_name: str = "base.html.j2") -> str:
@@ -1788,6 +1856,7 @@ class TmapViz:
             "structures3dColumn": self._structures_3d_column,
             "structures3dSource": self._structures_3d_source,
             "structures3dFormat": self._structures_3d_format,
+            "structures3dPlddt": self._structures_3d_plddt,
             "nEdges": n_edges,
             "hasEdgeWeights": bool(edge_weights_b64),
             "columns": columns_meta,
@@ -1810,6 +1879,9 @@ class TmapViz:
             title=self.title,
             background_color=self.background_color,
             n_points=n_points,
+            has_smiles=self._smiles_column is not None,
+            has_structures=bool(self._structures_3d_column or self._protein_column),
+            has_boltz=bool(self._boltz),
             runtime_regl=runtime["regl"],
             runtime_pubsub=runtime["pubsub"],
             runtime_scatterplot=runtime["scatterplot"],
@@ -1998,6 +2070,7 @@ class TmapViz:
             "structures3dColumn": self._structures_3d_column,
             "structures3dSource": self._structures_3d_source,
             "structures3dFormat": self._structures_3d_format,
+            "structures3dPlddt": self._structures_3d_plddt,
             "nEdges": n_edges,
             "hasEdgeWeights": self._edge_weights is not None and n_edges > 0,
             "columns": columns_meta,
@@ -2023,6 +2096,9 @@ class TmapViz:
             title=self.title,
             background_color=self.background_color,
             n_points=n_points,
+            has_smiles=self._smiles_column is not None,
+            has_structures=bool(self._structures_3d_column or self._protein_column),
+            has_boltz=bool(self._boltz),
             runtime_regl=runtime["regl"],
             runtime_pubsub=runtime["pubsub"],
             runtime_scatterplot=runtime["scatterplot"],
