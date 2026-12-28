@@ -5,65 +5,97 @@
 
 # TMAP2
 
-TMAP2 draws a tree from high-dimensional data. Each point is one row of your data. Follow a branch to see which items are similar, or pick two points and inspect every step between them.
+TMAP2 maps chemical space and protein embeddings as trees. Follow a branch to compare similar molecules or proteins, or pick two points to see every step between them.
 
-[Open a map](https://tmap2.gdb.tools/examples/) · [Documentation](https://tmap2.gdb.tools/docs/overview/) · [API reference](https://tmap2.gdb.tools/api-reference/) · [Examples](examples/README.md) · [Notebooks](#notebooks)
+[Chemical space](https://tmap2.gdb.tools/demos/enamine-cluster.html) · [Protein structures](https://tmap2.gdb.tools/demos/protein-function-3d.html) · [Installation](#installation) · [Documentation](https://tmap2.gdb.tools/docs/overview/) · [API reference](https://tmap2.gdb.tools/api-reference/) · [Notebooks](#notebooks)
 
-[![Oxford Pets map with a Ragdoll cat selected. The inspector shows its photo, the predicted breed and a neighboring image.](docs/images/pets.webp)](https://tmap2.gdb.tools/demos/pets-audit.html)
+[![The same 64,098 molecules colored by molecular weight, LogP, ring count and QED. The selected molecule stays in view.](docs/images/chemical-space.gif)](https://tmap2.gdb.tools/demos/enamine-cluster.html)
 
-The classifier called this Ragdoll a Birman. [Open the pet map](https://tmap2.gdb.tools/demos/pets-audit.html) and switch from **breed** to **predicted breed** to see where else it made the same mistake. The colors change and the tree stays in place.
+Each point is one of 64,098 molecules in [Enamine cluster 65053](https://tmap2.gdb.tools/demos/enamine-cluster.html). Click a point to see its structure. Switch **Color by** from molecular weight to LogP and follow the same branch. You can compare both properties without moving the points.
 
 ## Installation
 
-Use Python 3.11 or later. Install `tmap2` and import `tmap`.
+Install `tmap2` and import `tmap`. The chemistry extra includes RDKit for the example below.
 
 ```bash
-pip install tmap2
+pip install "tmap2[chemistry]"
 ```
 
-PyPI has wheels for Linux x86_64, Apple Silicon and Windows x86_64 on Python 3.11 to 3.13. Building from source requires CMake and a C++17 compiler.
+For embeddings or precomputed distances, `pip install tmap2` is enough. PyPI has wheels for Linux x86_64, Apple Silicon and Windows x86_64 on Python 3.11 to 3.13. Building from source requires CMake and a C++17 compiler.
 
 ## Make your first map
 
-This example uses the 1,797 handwritten digits that come with scikit-learn. Each row contains the 64 pixels of one image. The digit labels only set the colors.
-
-```bash
-pip install scikit-learn
-```
+This script reads the first 3,000 molecules from the [table behind the map](examples/cluster_65053.csv). Morgan fingerprints determine which molecules are neighbors. Molecular weight and LogP set the colors.
 
 ```python
-from sklearn.datasets import load_digits
+import pandas as pd
+from tmap import TMAP
+from tmap.utils import fingerprints_from_smiles, molecular_properties
+
+if __name__ == "__main__":
+    url = "https://raw.githubusercontent.com/afloresep/tmap2/master/examples/cluster_65053.csv"
+    smiles = pd.read_csv(url, nrows=3000)["smiles"]
+    fps, valid = fingerprints_from_smiles(smiles.tolist(), return_valid=True)
+    smiles = smiles[valid].tolist()
+    props = molecular_properties(smiles, properties=["mw", "logp"])
+
+    model = TMAP(metric="jaccard", seed=42).fit(fps)
+    viz = model.to_tmapviz()
+    viz.add_smiles(smiles)
+    viz.add_color_layout("MW", props["mw"].tolist(), color="viridis")
+    viz.add_color_layout("LogP", props["logp"].tolist(), color="plasma")
+    viz.write_html("molecules.html")
+```
+
+Save this as `map_molecules.py`, run `python map_molecules.py` and open `molecules.html` in a browser. The file includes your data and loads some JavaScript libraries over the internet.
+
+To use your own CSV, replace `url` with its path. The `valid` mask keeps the structures and properties in the same order as the fingerprints if RDKit skips a row. The [molecule tutorial](docs/molecule_tutorial.md) also shows how to add scaffolds and ring counts.
+
+## Explore protein embeddings
+
+[Open the protein map](https://tmap2.gdb.tools/demos/protein-function-3d.html) to explore 35,000 proteins. The tree groups proteins by embedding similarity. Colors show enzyme classes. Click a point and drag the 3D structure to rotate it. Switch to **Phylum** to compare the groups of organisms along each branch.
+
+[![A transferase selected on the protein map. Its AlphaFold structure rotates next to the tree, which is colored by enzyme class.](docs/images/protein-structure.gif)](https://tmap2.gdb.tools/demos/protein-function-3d.html)
+
+For your own map, supply one row per protein in `embeddings`. Keep the enzyme classes and UniProt accessions in the same order as the rows.
+
+```python
 from tmap import TMAP
 
-X, digits = load_digits(return_X_y=True)
-model = TMAP(metric="euclidean", n_neighbors=15).fit(X)
-
-viz = model.to_tmapviz()
-viz.add_color_layout("Digit", digits.tolist(), categorical=True)
-viz.write_html("digits.html")
+proteins = TMAP(metric="cosine", n_neighbors=15, seed=42).fit(embeddings)
+protein_viz = proteins.to_tmapviz()
+protein_viz.add_color_layout("EC class", ec_classes, categorical=True)
+protein_viz.add_protein_ids(uniprot_ids)
+protein_viz.write_html("proteins.html")
 ```
 
-Open `digits.html` in a browser. Click a point to see its neighbors. Pin a second point to trace the path between them. The file includes your data and loads some JavaScript libraries over the internet.
+The viewer loads available structures from AlphaFold when you select a protein. If you already have PDB or mmCIF files, see the [local structures notebook](notebooks/13_local_protein_structures.ipynb).
 
-## Read a branch
+## Follow a path between two points
 
-The first two images in this dataset show a zero and a one. Print the labels along the path to see where the digit changes.
+TMAP finds neighbors in the original data, builds a minimum spanning tree and draws it in 2D with OGDF. Two points can look close on the screen yet sit on different branches. There is exactly one path between them in the tree.
+
+In the molecule script, add these lines inside the main block to print the SMILES along the path between the first two molecules. Use `model.distances_from(0)` to get the tree distance from the first molecule to every other one.
 
 ```python
-path = model.path(0, 1)
-print(digits[path])
+for i in model.path(0, 1):
+    print(i, smiles[i])
 print(model.hops(0, 1))      # Number of edges
 print(model.distance(0, 1))  # Sum of their weights
 ```
 
-TMAP finds neighbors in the original data, builds a minimum spanning tree and draws it in 2D with OGDF. Two points can look close on the screen even when the path between them is long. Use `model.distances_from(0)` to measure the distance along the tree from one point to all others.
+In [Oxford Pets](https://tmap2.gdb.tools/demos/pets-audit.html), it takes 34 steps to get from this Miniature Pinscher to this Russian Blue. Here are eight photos along the way. Look at the ears and eyes of the Chihuahua at step 20 and the Sphynx at step 21.
+
+[![Eight photos in path order from a Miniature Pinscher through Chihuahuas, Sphynx cats and an Egyptian Mau to a Russian Blue](docs/images/pet-path.webp)](https://tmap2.gdb.tools/demos/pets-audit.html)
 
 ## Use your own data
+
+TMAP also works with other data you can represent as fingerprints, vectors, sets or distances.
 
 | Input | How to fit the map | Worked example |
 | --- | --- | --- |
 | Binary fingerprints | `TMAP(metric="jaccard").fit(X)` | [Molecules from a CSV](docs/molecule_tutorial.md) |
-| Dense vectors | `TMAP(metric="cosine").fit(X)` or `metric="euclidean"` | [Image embeddings](examples/images/pet_breed_audit.py) |
+| Dense vectors | `TMAP(metric="cosine").fit(X)` or `metric="euclidean"` | [Protein embeddings](#explore-protein-embeddings) |
 | Token sets or sparse binary features | `TMAP(metric="jaccard").fit(X)` | [MinHash and LSHForest](notebooks/12_lower_level_pipeline.ipynb) |
 | Square distance matrix | `TMAP(metric="precomputed").fit(D)` | [Input formats](docs/api_reference.md#input-routing) |
 | Neighbor indices and distances | `TMAP().fit(knn_graph=graph)` | [Bring your own graph](notebooks/04_working_with_a_fitted_model.ipynb) |
@@ -74,17 +106,13 @@ For repeatable runs, set `reproducible=True`. For new dense vectors, fit with `s
 
 ## Explore and share
 
-[![Oxford Flowers map showing a sweet william and the two photos connected to it](docs/images/flowers.webp)](https://tmap2.gdb.tools/demos/oxford-flowers.html)
-
-[Explore 8,189 flower photos](https://tmap2.gdb.tools/demos/oxford-flowers.html) or [build the map](examples/images/flowers_tmap.py). Click a flower to compare it with its neighbors.
-
 | Goal | Method |
 | --- | --- |
 | Add information to the inspector | `viz.add_label("Name", names)` |
 | Filter without adding another color scale | `viz.add_filter("Score", scores)` |
-| Draw structures or show photos | `viz.add_smiles(smiles)` or `viz.add_images(data_uris)` |
+| Show molecular or protein structures | `viz.add_smiles(smiles)` or `viz.add_protein_ids(uniprot_ids)` |
 | Explore points in Jupyter | `viz.show()` with the notebook extra. Use HTML to see the edges |
-| Save a figure with Matplotlib | `model.plot_static(color_by=digits)` |
+| Save a figure with Matplotlib | `model.plot_static(color_by=props["mw"])` |
 | Browse a large map locally | `viz.serve()` |
 | Publish a map on a static host | `viz.write_static("site/")` |
 
@@ -107,7 +135,7 @@ From the repository root, try the [bundled molecule table](examples/cluster_6505
 python examples/chemistry/molecules_tmap.py --nrows 3000
 ```
 
-Open `examples/cluster_65053.html` to inspect the result. When running parallel chemistry or protein helpers in a script, put the call inside a guarded main function or pass `n_workers=1`.
+Open `examples/cluster_65053.html` to inspect the result. Keep parallel chemistry and protein calls inside the main guard when running a script.
 
 ## Map builders and command line on master
 

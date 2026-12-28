@@ -4,8 +4,9 @@ TMAP2 draws one point per row. It connects points using distances in the origina
 
 ## Start here
 
-- [Make your first map](../README.md#make-your-first-map) with the handwritten digits bundled with scikit-learn.
+- [Make your first map](../README.md#make-your-first-map) and open it in a browser.
 - [Map molecules](molecule_tutorial.md) from the [example CSV](../examples/cluster_65053.csv) with RDKit.
+- [Explore protein structures](../notebooks/13_local_protein_structures.ipynb) using local PDB files.
 - [Explore a map](visualization_guide.md) with colors, filters, labels and pinned cards.
 - [Look up a function](api_reference.md) or [browse the example scripts](../examples/README.md).
 
