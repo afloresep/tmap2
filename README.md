@@ -215,7 +215,7 @@ pytest -v
 [MIT License](LICENSE). Based on the original [TMAP](https://github.com/reymond-group/tmap) by Daniel Probst and Jean-Louis Reymond.
 
 ## Citation
-
+ 
 Please cite the TMAP2 preprint if you use it in your research.
 
 > **From Proteins and Molecules to Cats and Dogs: Visualization as Scalable Minimum Spanning Trees**  
