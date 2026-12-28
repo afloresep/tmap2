@@ -205,8 +205,8 @@ def node_diversity(
         a = w_csr[p3]
         b = w_csr[p3 + 1]
         c = w_csr[p3 + 2]
-        diversity[m3] = (a + b + c) - np.minimum(np.minimum(a, b), c) - np.maximum(
-            np.maximum(a, b), c
+        diversity[m3] = (
+            (a + b + c) - np.minimum(np.minimum(a, b), c) - np.maximum(np.maximum(a, b), c)
         )
 
     high_nodes = np.flatnonzero(deg >= 4)
