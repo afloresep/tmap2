@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import tmap
+from tmap.layout import OGDF_AVAILABLE
 from tmap.visualization import TmapViz
 from tmap.visualization import protein_maps as maps
 
@@ -16,6 +17,7 @@ def test_foldseek_normalizes_before_ranking(tmp_path):
     np.testing.assert_allclose(graph.distances[:, 0], [0.3, 0.4, 0.3])
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
 def test_proteins_directory_and_ordered_inputs(tmp_path, monkeypatch):
     a, b = tmp_path / "a.pdb.gz", tmp_path / "b.cif"
     a.touch()
@@ -38,6 +40,7 @@ def test_proteins_directory_and_ordered_inputs(tmp_path, monkeypatch):
         tmap.proteins([a, b], embeddings=[[1]])
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
 def test_fasta_auto_and_precomputed(tmp_path, monkeypatch):
     fasta = tmp_path / "domains.fa"
     fasta.write_text(">z note\nMGVV\n>a\nMYQ\n")
@@ -69,4 +72,5 @@ def test_boltz_pose_distances_remove_rigid_motion(tmp_path):
         path.write_text("".join(lines))
         files.append(path)
     np.testing.assert_allclose(maps._pose_distances(files, "A")[0], [0, 0, 3], atol=1e-6)
-    assert tmap.boltz(tmp_path).n_points == 3
+    if OGDF_AVAILABLE:
+        assert tmap.boltz(tmp_path).n_points == 3
