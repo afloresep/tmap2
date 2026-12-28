@@ -6,8 +6,10 @@ import pytest
 
 import tmap
 from tmap.cli import main
+from tmap.layout import OGDF_AVAILABLE
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
 def test_smiles_alignment_and_cli(tmp_path):
     pytest.importorskip("rdkit")
     df = pd.DataFrame({"s": ["CC", "bad", "CCO", "CO"], "score": [2, 5, 7, 8]}, index=[4, 5, 6, 7])
@@ -21,6 +23,7 @@ def test_smiles_alignment_and_cli(tmp_path):
     assert "LogP" in out.read_text()
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
 def test_embeddings(tmp_path):
     path = tmp_path / "vectors.npy"
     np.save(path, np.eye(4))
@@ -29,6 +32,7 @@ def test_embeddings(tmp_path):
     assert "group" in viz.to_html()
 
 
+@pytest.mark.skipif(not OGDF_AVAILABLE, reason="requires OGDF")
 def test_mixed_structures(tmp_path):
     bio = pytest.importorskip("Bio.PDB")
     path = tmp_path / "a.pdb"

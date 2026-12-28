@@ -14,6 +14,24 @@ TMAP2 draws high-dimensional data as a tree in 2D. Similar items land on the sam
   </tr>
 </table>
 
+## Make your first map
+
+With the [chemistry extra](#installation) installed, run this in Python and open `map.html` in a browser.
+
+```python
+import tmap
+
+tmap.from_smiles(["CCO", "CCN", "CCC"], color=["MW", "LogP"], output="map.html")
+```
+
+Already have a CSV with a `smiles` column? The CLI computes MW and LogP if the columns are missing.
+
+```bash
+tmap build data.csv --smiles smiles --color MW,LogP -o map.html
+```
+
+See [Quick Start](#quick-start) for embeddings and protein structures, or [Performance](#performance) for timings on up to 500,000 molecules.
+
 ## Why Trees?
 
 Most dimensionality reduction tools (UMAP, t-SNE, PCA) produce point clouds. TMAP produces a **tree**, a connected structure where every point is linked to its neighbors through branches. This makes the layout itself explorable because you can follow branches, trace paths between any two points, and discover how regions connect.
@@ -61,9 +79,12 @@ pip install "tmap2[all]"         # everything above
 
 > **Note:** You install `tmap2` and import `tmap`.
 
-## Quick Start 
+## Quick Start
 
 ### Build a map in one call
+
+Pass `output=` to write HTML and get the file path back. Omit it to get
+`(model, viz)` for further analysis or customization.
 
 ```python
 import tmap
@@ -73,13 +94,14 @@ tmap.from_embeddings("vectors.npy", output="vectors.html")
 tmap.from_structures("structures/", alignment="hits.m8", output="proteins.html")
 ```
 
-Each helper returns the model and visualization, or the written path with
-`output=`. SMILES input can also be a DataFrame or CSV. Invalid rows are
-removed together with their metadata. The default is Morgan fingerprints
-with Jaccard distance. Dense vectors use cosine distance.
+`from_smiles` also accepts a DataFrame or CSV. It drops invalid SMILES and
+the corresponding metadata rows together. It uses Morgan fingerprints and
+Jaccard distance. Dense vectors use cosine distance by default.
+
+### Command line
 
 ```bash
-tmap build data.csv --smiles smiles --color MW,LogP -o map.html
+tmap build vectors.npy -o vectors.html
 tmap build vectors.parquet -o vectors.html
 tmap build structures/ --embeddings vectors.npy -o proteins.html
 ```
@@ -122,6 +144,30 @@ viz.show()                    # inline in a Jupyter notebook
 ```
 
 `viz.show()` needs the `notebook` extra. The notebook widget draws the points and skips the tree edges (it warns about this); the HTML export draws both.
+
+## Performance
+
+On 500,000 ChEMBL 37 molecules, fitting a map from a precomputed neighbor
+graph took **25.45 seconds** and used **71% less peak memory** than the
+[previous implementation](https://github.com/afloresep/tmap2/commit/bca1faebf49653e4bebe7579e2e8c9352c1abcb1).
+
+| Molecules | Previous | Current | Speedup | Peak RSS, previous → current |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1.53 s | 0.99 s | 1.55× | 198 → 140 MiB |
+| 100,000 | 10.78 s | 3.76 s | 2.87× | 873 → 300 MiB |
+| 500,000 | 66.19 s | 25.45 s | 2.60× | 3,705 → 1,077 MiB |
+
+These are medians over three seeds on a Ryzen 7 8700F running Linux and
+Python 3.12. Both versions used the same frozen graphs (20 neighbors per
+molecule), Release builds and 1,000 layout iterations with crossing reduction
+enabled. Timings cover `TMAP.fit(knn_graph=...)` and exclude fingerprinting,
+neighbor search and HTML export. All nine pairs of runs produced identical
+coordinates, ordered tree edges and weights.
+
+The C++ backend reads NumPy arrays directly and sends only the spanning tree
+to OGDF. Compact adjacency arrays and a linear-time breadth-first traversal
+also speed up tree analysis. On the same 100,000-node tree, `bfs()` ran
+3.4× faster and `distances_from()` ran 10.6× faster.
 
 ## Key Features
 
@@ -187,7 +233,7 @@ from tmap.utils.singlecell import from_anndata
 | Domain | Metric | Utilities |
 |--------|--------|-----------|
 | Chemoinformatics | `jaccard` for binary fingerprints (Morgan, MAP4, MHFP, DRFP); `cosine` / `euclidean` for count fingerprints (MQN, MXFP) | `fingerprints_from_smiles` (`return_valid=True` flags unparseable SMILES), `molecular_properties`, `murcko_scaffolds`, `reaction_properties` |
-| Proteins | `cosine` / `euclidean` | `fetch_uniprot`, `fetch_alphafold`, `read_fasta`, `read_id_list`, `read_pdb`, `read_pdb_dir`, `read_protein_csv`, `sequence_properties`, `parse_alignment` |
+| Proteins | `cosine` / `euclidean` | `fetch_uniprot`, `fetch_alphafold`, `read_fasta`, `read_id_list`, `read_structure`, `read_structure_dir`, `read_pdb`, `read_pdb_dir`, `read_protein_csv`, `sequence_properties`, `parse_alignment` |
 | Single-cell | `cosine` / `euclidean` | `from_anndata`, `cell_metadata`, `marker_scores`, `obs_to_numeric`, `subset_anndata`, `sample_obs_indices` |
 | Generic embeddings | `cosine` / `euclidean` / `precomputed` | No domain utils needed |
 
