@@ -3,30 +3,20 @@
 
   Extends base.html.j2 (fetch-based loading for 2.7M points) with:
   - Redesigned card panel with structured sections
-  - Single Mol* 3D structure viewer (no duplicate)
+  - Shared 3D structure viewer (structure.html.j2), coloured by pLDDT
   - On-demand UniProt annotation fetching
   - Categorical + numeric range filters
   - Collapsible search panel
-  - Draggable card
+
 
   Usage:
     viz.write_static("dist/afdb/", template_name="afdb.html.j2")
 #}
 {% extends "base.html.j2" %}
 
+{% block default_protein_metadata %}false{% endblock %}
 {% block extra_styles %}
     /* ── AFDB Panel Overrides ── */
-
-    /* ── Glass-morphism for panels ── */
-    .side-panel {
-      background: rgba(14, 14, 18, 0.82) !important;
-      box-shadow: -8px 0 32px rgba(0,0,0,0.5);
-    }
-    #toolbar {
-      background: rgba(14, 14, 18, 0.82) !important;
-      border: 1px solid rgba(255,255,255,0.06);
-      box-shadow: 0 4px 24px rgba(0,0,0,0.5);
-    }
 
     /* ── Simplify hover tooltip ── */
     #tooltip {
@@ -35,44 +25,6 @@
     }
     #tooltip .row:nth-child(n+3) { display: none !important; }
     #tooltip .structure-container { display: none !important; }
-
-    /* ── Card panel: left side below title ── */
-    #card-stack {
-      position: fixed !important;
-      bottom: auto !important;
-      top: 52px !important;
-      left: 12px !important;
-      right: auto !important;
-      z-index: 100;
-    }
-    .card {
-      width: 380px !important;
-      background: rgba(14, 14, 18, 0.88) !important;
-      backdrop-filter: blur(20px) !important;
-      -webkit-backdrop-filter: blur(20px) !important;
-      border: 1px solid rgba(255,255,255,0.06) !important;
-      border-radius: 12px !important;
-      box-shadow: 0 12px 48px rgba(0,0,0,0.6) !important;
-      padding: 0 !important;
-      overflow: hidden;
-    }
-    .card-header {
-      padding: 10px 14px !important;
-      margin: 0 !important;
-      border-bottom: 1px solid rgba(255,255,255,0.06) !important;
-      background: rgba(255,255,255,0.02);
-    }
-    .card-body {
-      padding: 0 !important;
-      max-height: 75vh;
-      overflow-y: auto;
-      overflow-x: hidden;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(255,255,255,0.1) transparent;
-    }
-    .card-body::-webkit-scrollbar { width: 4px; }
-    .card-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
-    .card-label { padding: 0 !important; margin: 0 !important; }
 
     /* Hide ALL base template card content — AFDB builds its own */
     .card-body > .card-row,
@@ -160,28 +112,9 @@
     }
     .afdb-stars .dim { color: #333; }
 
-    /* Structure viewer */
-    .afdb-structure-wrap {
-      width: 100%;
-      height: 260px;
-      background: #0d0d14;
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      position: relative;
-      overflow: hidden;
-    }
-    .afdb-structure-wrap .molstar-container {
-      width: 100%;
-      height: 100%;
-    }
-    .afdb-structure-msg {
-      color: #555;
-      font-size: 11px;
-      text-align: center;
-    }
-
+    /* Structure viewer (shared Structure3D, see structure.html.j2) */
+    .afdb-structure-wrap { width: 100%; }
+    .afdb-structure-wrap .s3d { --s3d-height: 260px; margin: 0; }
     /* Annotations */
     .afdb-anno-row {
       display: flex;
@@ -216,101 +149,29 @@
       background: rgba(74,158,255,0.14);
     }
 
-    #title {
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      background: rgba(14, 14, 18, 0.7) !important;
-      border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 10px !important;
-    }
-
-    /* Dragging */
-    .afdb-dragging { cursor: grabbing !important; }
-    .card-header { cursor: grab; }
-
+    .afdb-grid .k, .afdb-section-head, .afdb-anno-row .ak { color: #a8acb6; }
+    [data-theme="light"] .afdb-card-id a, [data-theme="light"] .afdb-links a,
+    [data-theme="light"] .afdb-grid .v a { color: #075daa; }
+    [data-theme="light"] .afdb-grid .k, [data-theme="light"] .afdb-anno-row .ak,
+    [data-theme="light"] .afdb-section-head { color: #525c68; }
+    [data-theme="light"] .afdb-grid .v, [data-theme="light"] .afdb-anno-row .av { color: #222; }
+    .afdb-section, .afdb-card-id, .afdb-card-subtitle { padding-inline: 0; }
+    .card-body > .card-section-label { display: none; }
 {% endblock %}
 
 {% block extra_elements %}{% endblock %}
 
 {% block extra_runtime %}
 // ====================================================================
-// AFDB Extension — Redesigned card, Mol*, panel controls
+// AFDB Extension — Redesigned card, 3D viewer, panel controls
 // ====================================================================
 
 if (proteinColumn) {
-  const structureCache = new Map();
   const metadataCache = new Map();
 
-  // ── Mol* lazy loader ──
-  let molstarLoadPromise = null;
-  function loadMolstar() {
-    if (molstarLoadPromise) return molstarLoadPromise;
-    molstarLoadPromise = new Promise((resolve, reject) => {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'https://cdn.jsdelivr.net/npm/molstar@latest/build/viewer/molstar.css';
-      document.head.appendChild(link);
-      const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/molstar@latest/build/viewer/molstar.js';
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load Mol*'));
-      document.head.appendChild(script);
-    });
-    return molstarLoadPromise;
-  }
-
-  const cifUrlCache = new Map();
-  async function resolveAlphaFoldUrl(id) {
-    if (cifUrlCache.has(id)) return cifUrlCache.get(id);
-    try {
-      const r = await fetch('https://alphafold.ebi.ac.uk/api/prediction/' + id);
-      if (!r.ok) { cifUrlCache.set(id, null); return null; }
-      const entries = await r.json();
-      const entry = Array.isArray(entries) ? entries[0] : entries;
-      const url = entry && entry.cifUrl ? entry.cifUrl : null;
-      cifUrlCache.set(id, url);
-      return url;
-    } catch (e) { cifUrlCache.set(id, null); return null; }
-  }
-
-  async function loadStructure(id, container) {
-    if (structureCache.get(id) === 'error') {
-      container.innerHTML = '<span class="afdb-structure-msg">No structure available</span>';
-      return;
-    }
-    container.innerHTML = '<span class="afdb-structure-msg">Loading structure\u2026</span>';
-    structureCache.set(id, 'loading');
-    const url = await resolveAlphaFoldUrl(id);
-    if (!url) {
-      container.innerHTML = '<span class="afdb-structure-msg">No AlphaFold structure</span>';
-      structureCache.set(id, 'error');
-      return;
-    }
-    try { await loadMolstar(); } catch (e) {
-      container.innerHTML = '<span class="afdb-structure-msg">Viewer unavailable</span>';
-      structureCache.set(id, 'error');
-      return;
-    }
-    container.innerHTML = '';
-    const viewerDiv = document.createElement('div');
-    viewerDiv.className = 'molstar-container';
-    container.appendChild(viewerDiv);
-    try {
-      const viewer = await molstar.Viewer.create(viewerDiv, {
-        layoutIsExpanded: false, layoutShowControls: false,
-        layoutShowRemoteState: false, layoutShowSequence: false,
-        layoutShowLog: false, layoutShowLeftPanel: false,
-        viewportShowExpand: false, viewportShowSelectionMode: false,
-        viewportShowAnimation: false,
-        collapseLeftPanel: true, collapseRightPanel: true,
-      });
-      await viewer.loadStructureFromUrl(url, 'mmcif');
-      structureCache.set(id, 'loaded');
-    } catch (err) {
-      container.innerHTML = '<span class="afdb-structure-msg">Failed to load structure</span>';
-      structureCache.set(id, 'error');
-    }
-  }
+  // AFDB builds its own card, so it places the shared viewer itself. The
+  // AlphaFold DB lookup (api/prediction -> cifUrl) lives in Structure3D.
+  Structure3D.autoCard = false;
 
   // ── UniProt fetch ──
   async function fetchAnnotations(id, container) {
@@ -414,8 +275,8 @@ if (proteinColumn) {
     // ── ID + subtitle ──
     const idDiv = document.createElement('div');
     idDiv.className = 'afdb-card-id';
-    idDiv.innerHTML = '<a href="https://www.uniprot.org/uniprot/' + uid +
-      '" target="_blank" rel="noopener">' + uid + '</a>';
+    idDiv.innerHTML = '<a href="https://www.uniprot.org/uniprot/' + encodeURIComponent(uid) +
+      '" target="_blank" rel="noopener">' + encodeURIComponent(uid) + '</a>';
     cardBody.prepend(idDiv);
 
     const nameVal = colVal('protein_name', idx);
@@ -448,7 +309,7 @@ if (proteinColumn) {
 
     for (const f of fields) {
       if (f.v == null) continue;
-      grid.innerHTML += '<span class="k">' + f.k + '</span><span class="v">' + f.v + '</span>';
+      grid.innerHTML += '<span class="k">' + f.k + '</span><span class="v">' + escapeHtml(f.v) + '</span>';
     }
 
     // Annotation score as stars
@@ -462,9 +323,9 @@ if (proteinColumn) {
     const iprId = colVal('interpro_id', idx);
     if (iprFamily || iprId) {
       const display = iprId
-        ? '<a href="https://www.ebi.ac.uk/interpro/entry/InterPro/' + iprId + '/" target="_blank" rel="noopener">' +
-          (iprFamily || iprId) + '</a>'
-        : iprFamily;
+        ? '<a href="https://www.ebi.ac.uk/interpro/entry/InterPro/' + encodeURIComponent(iprId) + '/" target="_blank" rel="noopener">' +
+          escapeHtml(iprFamily || iprId) + '</a>'
+        : escapeHtml(iprFamily);
       grid.innerHTML += '<span class="k">Family</span><span class="v">' + display + '</span>';
     }
 
@@ -483,8 +344,11 @@ if (proteinColumn) {
     structWrap.className = 'afdb-structure-wrap';
     structContent.appendChild(structWrap);
     structSection.appendChild(structContent);
-    cardBody.appendChild(structSection);
-    loadStructure(uid, structWrap);
+    if (comparisonIndex < 0) {
+      const tree = cardBody.querySelector('.neighborhood-section');
+      cardBody.insertBefore(structSection, tree || overviewSection);
+      Structure3D.mount(structWrap, [idx], {});
+    }
 
     // ── Annotations section (on-demand) ──
     const annoSection = document.createElement('div');
@@ -503,9 +367,9 @@ if (proteinColumn) {
     const links = document.createElement('div');
     links.className = 'afdb-links';
     links.innerHTML =
-      '<a href="https://www.uniprot.org/uniprot/' + uid + '" target="_blank" rel="noopener">UniProt</a>' +
-      '<a href="https://alphafold.ebi.ac.uk/entry/' + uid + '" target="_blank" rel="noopener">AlphaFold</a>' +
-      '<a href="https://search.foldseek.com/search?accession=' + uid + '&source=AlphaFoldDB" target="_blank" rel="noopener">Foldseek</a>';
+      '<a href="https://www.uniprot.org/uniprot/' + encodeURIComponent(uid) + '" target="_blank" rel="noopener">UniProt</a>' +
+      '<a href="https://alphafold.ebi.ac.uk/entry/' + encodeURIComponent(uid) + '" target="_blank" rel="noopener">AlphaFold</a>' +
+      '<a href="https://search.foldseek.com/search?accession=' + encodeURIComponent(uid) + '&source=AlphaFoldDB" target="_blank" rel="noopener">Foldseek</a>';
     cardBody.appendChild(links);
 
     // ── Section collapse toggles ──
@@ -530,39 +394,11 @@ if (proteinColumn) {
       const val = r.querySelector('.tooltip-value');
       if (lbl && val && lbl.textContent.trim() === proteinColumn) {
         val.innerHTML = '<a style="color:#7fb8f0;text-decoration:none" href="https://www.uniprot.org/uniprot/' +
-          uid + '" target="_blank" rel="noopener">' + uid + '</a>';
+          uid + '" target="_blank" rel="noopener">' + encodeURIComponent(uid) + '</a>';
         break;
       }
     }
   };
-
-  // ── Draggable card ──
-  (function() {
-    let dragging = false, startX, startY, origX, origY;
-    cardStack.addEventListener('mousedown', (e) => {
-      if (!e.target.closest('.card-header')) return;
-      e.preventDefault();
-      dragging = true;
-      const rect = cardStack.getBoundingClientRect();
-      startX = e.clientX; startY = e.clientY;
-      origX = rect.left; origY = rect.top;
-      document.body.classList.add('afdb-dragging');
-    });
-    document.addEventListener('mousemove', (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - startX, dy = e.clientY - startY;
-      cardStack.style.left = (origX + dx) + 'px';
-      cardStack.style.top = (origY + dy) + 'px';
-      cardStack.style.right = 'auto';
-      cardStack.style.bottom = 'auto';
-    });
-    document.addEventListener('mouseup', () => {
-      if (!dragging) return;
-      dragging = false;
-      document.body.classList.remove('afdb-dragging');
-    });
-  })();
-
 
   console.log('AFDB visualization enabled:', proteinColumn);
 }

@@ -39,9 +39,10 @@ Available colormaps:
 
 from typing import Any
 
+from tmap.visualization.boltz import BoltzPrediction, read_boltz_predictions
 from tmap.visualization.tmapviz import TmapViz
 
-__all__ = ["TmapViz", "plot_static"]
+__all__ = ["BoltzPrediction", "TmapViz", "plot_static", "read_boltz_predictions"]
 
 
 def __getattr__(name: str) -> Any:  # noqa: N807

@@ -1,0 +1,148 @@
+{% if structure_part == 'styles' %}
+    .boltz-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .boltz-row select {
+      max-width: 100%; padding: 4px; background: var(--s3d-stage); color: var(--s3d-fg);
+      border: 1px solid var(--s3d-line); border-radius: 5px; font: inherit;
+    }
+    .boltz-row strong { font-weight: 600; margin-right: auto; font-size: 12px; }
+    .boltz-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .boltz-table td, .boltz-table th {
+      border: 1px solid var(--s3d-line); text-align: right; padding: 6px 10px;
+    }
+    .boltz-table th { font-weight: 600; }
+    .boltz-table td.diagonal { color: var(--s3d-accent); background: var(--s3d-active); }
+    .boltz-results { display: flex; gap: 24px; flex-wrap: wrap; align-items: start; overflow: auto; }
+    .boltz-results section { min-width: 0; overflow: auto; flex: 1 1 300px; }
+    .boltz-results .boltz-pae { flex: 2 1 420px; }
+    .boltz-pae canvas { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
+    .boltz-legend { display: flex; gap: 6px; align-items: center; margin: 10px 0; }
+    .boltz-legend span { flex: 1; height: 9px; background: linear-gradient(to right,#09586a,#f5f7ee); }
+    .boltz-results h3 { margin: 0 0 10px; font-size: 13px; }
+    .boltz-results small { display: block; margin-top: 10px; }
+{% else %}
+  // Keep matrix data out of the map payload. Only a request for a single
+  // prediction's confidence opens its PAE sidecar.
+  async function boltzReport(idx, info) {
+    const {el} = analysisDialog('Boltz · ' + getLabel(idx), '<div class="boltz-results"></div>');
+    const body = el.querySelector('.boltz-results');
+    const abort = new AbortController();
+    el.addEventListener('close', () => abort.abort());
+    const ids = Array.from(new Set([...Object.keys(info.chains || {}), ...Object.keys(info.pairs || {}),
+      ...Object.values(info.pairs || {}).flatMap(row => Object.keys(row || {}))]));
+    if (ids.length) {
+      const panel = document.createElement('section');
+      panel.innerHTML = '<h3>Chain confidence</h3><table class="boltz-table"></table>' +
+        '<small>Boltz chain indices from the confidence file. The diagonal shows pTM. Other cells show pairwise ipTM.</small>';
+      const table = panel.querySelector('table');
+      const header = table.insertRow();
+      for (const id of ['Chain', ...ids]) header.appendChild(document.createElement('th')).textContent = id;
+      for (const i of ids) {
+        const row = table.insertRow();
+        row.appendChild(document.createElement('th')).textContent = i;
+        for (const j of ids) {
+          const cell = row.insertCell();
+          const v = i === j ? info.chains?.[i] ?? info.pairs?.[i]?.[i] : info.pairs?.[i]?.[j];
+          if (i === j) cell.className = 'diagonal';
+          cell.textContent = Number.isFinite(v) ? v.toFixed(3) : '·';
+        }
+      }
+      body.appendChild(panel);
+    }
+    if (!info.pae) {
+      el.style.height = 'auto';
+      return;
+    }
+    const panel = document.createElement('section');
+    panel.className = 'boltz-pae';
+    panel.innerHTML = '<h3>Predicted aligned error</h3><output>Loading PAE…</output>';
+    body.prepend(panel);
+    const msg = panel.querySelector('output');
+    try {
+      const src = await resolve(idx);
+      const response = await fetch(src.url + '.pae.gz', {signal:abort.signal});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const values = new Float32Array(bytes[0] === 31 && bytes[1] === 139 ?
+        await decompress(bytes).arrayBuffer() : bytes.buffer);
+      if (!el.open) return;
+      const n = Math.sqrt(values.length);
+      if (!Number.isInteger(n) || !n) throw new Error('Expected a square matrix');
+      const canvas = document.createElement('canvas');
+      canvas.setAttribute('aria-label', 'PAE in ångströms by token row and column');
+      const size = canvas.width = canvas.height = Math.min(1200, n);
+      const ctx = canvas.getContext('2d');
+      const img = ctx.createImageData(size, size);
+      for (let y = 0; y < size; y++) {
+        const offset = Math.floor(y*n/size)*n;
+        for (let x = 0; x < size; x++) {
+          const v = values[offset + Math.floor(x*n/size)];
+          const t = Math.min(1, Math.max(0, v/32));
+          const k = 4*(y*size+x);
+          img.data[k] = 9 + t*236;
+          img.data[k+1] = 88 + t*159;
+          img.data[k+2] = 106 + t*132;
+          img.data[k+3] = Number.isFinite(v) ? 255 : 0;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      msg.before(canvas);
+      msg.insertAdjacentHTML('beforebegin','<div class="boltz-legend">0 Å<span></span>32+ Å</div>');
+      msg.textContent = n + ' × ' + n + ' tokens · Tap or hover for the error at a token pair.';
+      canvas.onpointermove = canvas.onpointerdown = event => {
+        const rect = canvas.getBoundingClientRect();
+        const token = f => Math.max(0,Math.min(n-1,Math.floor(f*n)));
+        const x = token((event.clientX-rect.left)/rect.width), y = token((event.clientY-rect.top)/rect.height);
+        msg.textContent = 'Token row ' + (y+1) + ' · column ' + (x+1) + ' · ' + values[y*n+x].toFixed(2) + ' Å';
+      };
+    } catch (err) {
+      if (el.open) msg.textContent = 'Cannot load PAE. ' + err.message;
+    }
+  }
+
+  // Build the index once, even for maps with many input folders.
+  let boltzGroups;
+  async function boltzControls(pane) {
+    const raw = await cellValue('_boltz_details', pane.idx);
+    if (!raw || !pane.el.isConnected) return;
+    const info = JSON.parse(raw);
+    const row = document.createElement('div');
+    row.className = 'boltz-row';
+    const score = columns.Confidence?.values[pane.idx];
+    row.appendChild(document.createElement('strong')).textContent =
+      Number.isFinite(score) ? 'Confidence ' + score.toFixed(3) : 'Boltz';
+    if (info.pae || Object.keys(info.chains || {}).length || Object.keys(info.pairs || {}).length) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 's3d-btn';
+      btn.textContent = info.pae ? 'PAE & scores' : 'Chain scores';
+      btn.onclick = () => boltzReport(pane.idx, info);
+      row.appendChild(btn);
+    }
+    const labels = (await fetchColumn('Boltz model')).values;
+    if (!boltzGroups) {
+      boltzGroups = new Map();
+      labels.forEach((label, i) => {
+        const input = label.slice(0, label.lastIndexOf(' · model '));
+        if (!boltzGroups.has(input)) boltzGroups.set(input, []);
+        boltzGroups.get(input).push(i);
+      });
+    }
+    const label = labels[pane.idx];
+    const group = boltzGroups.get(label.slice(0, label.lastIndexOf(' · model ')));
+    if (group.length > 1) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'Superpose a model of the same input');
+      select.add(new Option('Superpose with…', ''));
+      for (const i of group) {
+        if (i === pane.idx) continue;
+        select.add(new Option(labels[i].slice(labels[i].lastIndexOf(' · ') + 3), String(i)));
+      }
+      select.onchange = () => {
+        if (select.value !== '') superpose([pane.idx, Number(select.value)], group);
+        select.value = '';
+      };
+      row.appendChild(select);
+    }
+    pane.el.appendChild(row);
+  }
+{% endif %}

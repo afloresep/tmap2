@@ -41,6 +41,38 @@ viz.add_label("Murcko Scaffold", scaffolds.tolist())
 
 `return_valid=True` drops the SMILES RDKit can't parse. Filtering `smiles` with it keeps the properties, scaffolds and tooltips on the right molecules.
 
+## Compare protein structures
+
+Install `pip install -U "tmap2[proteins]"`. Put one single-chain PDB or mmCIF file per point in a directory and run the following in Python.
+
+```python
+import tmap
+
+tmap.proteins("structures/").serve()
+```
+
+TMAP uses a local Foldseek installation if available. On supported Linux and macOS systems it downloads and verifies Foldseek on first use. Set `TMAP_FOLDSEEK_OFFLINE=1` to use only a local installation or verified cache. On other platforms provide Foldseek on your PATH or pass your own embeddings or distances. The 3D viewer and alignment tools load JavaScript and WebAssembly on demand.
+
+Try the [CATH map](https://tmap2.gdb.tools/examples/cath-structures/). Click a point, choose **Compare with…** and select a second point. **Superpose** aligns the two structures with TM-align. Use the arrow keys to change the neighbor while keeping the reference fixed. To compare a branch, select it with the lasso, open **Gallery** and choose two structures.
+
+For a FASTA file, install `tmap2[esm]` and pass its path to `tmap.proteins`. The first run downloads ESM-2 weights. Sequence-only maps have no 3D coordinates.
+
+### Compare Boltz predictions
+
+Use a results directory with several predictions for the same input. Run this example separately from the previous one.
+
+```python
+import tmap
+
+tmap.boltz("boltz_results/", anchor_chain="A").serve()
+```
+
+Open the [Boltz example](https://tmap2.gdb.tools/examples/boltz-models/). Choose **Superpose with…** to fit the models on one chain and compare the positions of the others. Select **PAE & scores** and move over the matrix to read the predicted aligned error in ångströms for a pair of tokens. The map loads this matrix only when requested. Keep the matching `pae_*.npz` and `confidence_*.json` files beside the models when building the map.
+
+## Explore a molecular series
+
+For maps with `viz.add_smiles(...)`, use the lasso or hold Shift and drag around a branch. Inspect the structure gallery, choose a property to summarize and export the selection as TSV. In Search, choose **Substructure (SMARTS)** to find a shared motif. This option loads RDKit.js on demand.
+
 ## Notebook Workflow
 
 Use notebook widgets when you want fast iteration in Jupyter. They need the `notebook` extra (`pip install "tmap2[notebook]"`).

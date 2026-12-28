@@ -5,7 +5,7 @@
 
 # TMAP2
 
-TMAP2 maps chemical space and protein embeddings as trees. Follow a branch to compare similar molecules or proteins, or pick two points to see every step between them.
+TMAP2 maps molecules, protein structures and embeddings as trees. Follow a branch to compare similar molecules or proteins, or pick two points to see every step between them.
 
 [Chemical space](https://tmap2.gdb.tools/demos/enamine-cluster.html) · [Protein structures](https://tmap2.gdb.tools/demos/protein-function-3d.html) · [Installation](#installation) · [Documentation](https://tmap2.gdb.tools/docs/overview/) · [API reference](https://tmap2.gdb.tools/api-reference/) · [Notebooks](#notebooks)
 
@@ -19,6 +19,7 @@ Install `tmap2` and import `tmap`. The chemistry extra includes RDKit for the ex
 
 ```bash
 pip install "tmap2[chemistry]"
+pip install "tmap2[proteins]"    # Protein structures and Boltz predictions
 ```
 
 For embeddings or precomputed distances, `pip install tmap2` is enough. PyPI has wheels for Linux x86_64, Apple Silicon and Windows x86_64 on Python 3.11 to 3.13. Building from source requires CMake and a C++17 compiler.
@@ -50,6 +51,58 @@ if __name__ == "__main__":
 Save this as `map_molecules.py`, run `python map_molecules.py` and open `molecules.html` in a browser. The file includes your data and loads some JavaScript libraries over the internet.
 
 To use your own CSV, replace `url` with its path. The `valid` mask keeps the structures and properties in the same order as the fingerprints if RDKit skips a row. The [molecule tutorial](docs/molecule_tutorial.md) also shows how to add scaffolds and ring counts.
+
+## Protein structures, sequences and Boltz models
+
+Point TMAP at a directory of single-chain PDB or mmCIF files. Gzip compression
+is supported. No labels or precomputed features are required.
+
+```python
+import tmap
+
+tmap.proteins("structures/").serve()
+```
+
+TMAP uses `foldseek` on your `PATH` when available. Otherwise the first structure
+search downloads the official [Foldseek 11 CPU build](https://github.com/steineggerlab/foldseek/releases/tag/11-b853a93)
+for Linux (x86-64 with AVX2 or SSE4.1, ARM64) or macOS (Intel, Apple Silicon).
+TMAP verifies the archive and executable with SHA-256 and caches the executable
+under `~/.cache/tmap2/foldseek/` (or `$XDG_CACHE_HOME/tmap2/foldseek/`).
+Subsequent searches reuse the verified binary offline. Set `TMAP_FOLDSEEK_OFFLINE=1`
+to prevent a download. For other platforms, install Foldseek on `PATH` or
+provide embeddings or distances. Structure files stay local during the search.
+
+Each file becomes a point. Click a point, choose **Compare with…**, then click
+another point to compare structures. The map uses Foldseek 3Di+AA hits ranked
+by bit score divided by the geometric mean of the two self scores. Edges use
+one minus this similarity, floored at zero. Disconnected groups stay separate.
+
+Other inputs use the same interactive viewer. Run one example at a time.
+
+```python
+tmap.proteins("domains.fasta").serve()                  # sequence map
+tmap.proteins("structures/", representation="esm2").serve()
+tmap.boltz("boltz_results/", anchor_chain="A").serve()
+```
+
+FASTA uses the mean of [ESM-2 8M](https://huggingface.co/facebook/esm2_t6_8M_UR50D)
+residue vectors and cosine distance. Install `tmap2[esm]` and allow the first
+run to download weights, or pass a local `model=` directory. The limit is
+1,022 residues per sequence. FASTA alone has no coordinates for 3D comparison.
+With `tmap2[proteins,esm]`, ESM-2 can use observed residues from structures.
+
+For poses of a single Boltz input, install `tmap2[proteins]`. Use **PAE & scores**
+to inspect the predicted aligned error for a pair of tokens when the Boltz PAE
+file is present. TMAP fits each
+model to the first using the selected chain's Cα atoms (default first protein
+chain). Distances measure RMS displacement in Å of the remaining Cα and
+non-water hetero heavy atoms, or the fitted Cα for a monomer. Atom IDs must match.
+
+Both functions return a `TmapViz` you can customize or save with `.write_static("map/")`.
+Pass `embeddings=X` (cosine) or `distances=D` (square matrix) to reuse existing
+data, including for mixed complexes or multiple Boltz inputs. Rows follow sorted
+filenames, an explicit list of paths, FASTA records, or the order returned by
+`tmap.visualization.read_boltz_predictions`.
 
 ## Explore protein embeddings
 
@@ -126,6 +179,7 @@ Install the extras you need. Each [example script](examples/README.md) lists any
 pip install "tmap2[chemistry]"    # RDKit for fingerprints and properties
 pip install "tmap2[notebook]"     # jupyter-scatter for interactive widgets
 pip install "tmap2[proteins]"     # Biopython for sequences and structures
+pip install "tmap2[esm]"          # ESM-2 inference with PyTorch and Transformers
 pip install "tmap2[singlecell]"   # AnnData for single-cell data
 ```
 
@@ -137,9 +191,9 @@ python examples/chemistry/molecules_tmap.py --nrows 3000
 
 Open `examples/cluster_65053.html` to inspect the result. Keep parallel chemistry and protein calls inside the main guard when running a script.
 
-## Map builders and command line on master
+## Map builders and command line
 
-The [source installation](#development) includes three shortcuts and the `tmap build` command. PyPI 0.3.1 predates these additions.
+TMAP2 0.4.0 includes three map builders and the `tmap build` command.
 
 ```python
 import tmap

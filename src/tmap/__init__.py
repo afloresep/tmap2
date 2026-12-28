@@ -52,8 +52,9 @@ if TYPE_CHECKING:
         sample_obs_indices,
         subset_anndata,
     )
+    from tmap.visualization.protein_maps import boltz, proteins
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
@@ -61,6 +62,8 @@ __all__ = [
     "WeightedMinHash",
     "LSHForest",
     "TMAP",
+    "proteins",
+    "boltz",
     "AVAILABLE_PROPERTIES",
     "AVAILABLE_REACTION_PROPERTIES",
     "AVAILABLE_SEQUENCE_PROPERTIES",
@@ -97,6 +100,8 @@ _LAZY_IMPORTS: dict[str, str] = {
     "from_embeddings": "tmap.quick",
     "from_structures": "tmap.quick",
     "TMAP": "tmap.estimator",
+    "proteins": "tmap.visualization.protein_maps",
+    "boltz": "tmap.visualization.protein_maps",
     "LSHForest": "tmap.index.lsh_forest",
     "MinHash": "tmap.index.encoders.minhash",
     "WeightedMinHash": "tmap.index.encoders.minhash",

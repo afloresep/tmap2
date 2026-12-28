@@ -4,7 +4,7 @@ This is a practical reference for the public API. For a guided workflow, start w
 
 ## Map builders
 
-These functions and the `tmap build` command are available on [master](https://github.com/afloresep/tmap2#development). PyPI 0.3.1 users can use [TMAP](#tmap) directly.
+Install TMAP2 0.4.0 or later for these builders and the `tmap build` command. To open a folder of structures or Boltz models directly, use the [protein shortcuts](#protein-structures-and-boltz).
 
 | Function | Input |
 | --- | --- |
@@ -26,7 +26,7 @@ model, viz = tmap.from_embeddings(
 viz.write_html("groups.html")
 ```
 
-The command line accepts the same file types. Run `tmap build --help` for options. Install the matching extras from the checkout for Parquet, chemistry or protein structures.
+The command line accepts the same file types. Run `tmap build --help` for options. Install the matching extras for Parquet, chemistry or protein structures.
 
 ```bash
 tmap build vectors.parquet -o map.html
@@ -35,6 +35,20 @@ tmap build structures/ --embeddings vectors.npy -o proteins.html
 ```
 
 Keep any generated `structures/` folder beside the HTML. Mixed PDB and mmCIF directories embed the structures as mmCIF.
+
+## Protein structures and Boltz
+
+Both functions return a `TmapViz`. Call `.serve()` to open a local map, or `.write_static("site/")` to export the page and its data files together.
+
+| Function | Input and defaults |
+| --- | --- |
+| `tmap.proteins(source, *, representation="auto", embeddings=None, distances=None, n_neighbors=20, seed=42, threads=None, ...)` | One single-chain PDB or mmCIF file per point, a directory or an ordered list of paths. Uses Foldseek for structures and ESM-2 for FASTA. Set `representation="esm2"` to embed the sequences observed in structures. |
+| `tmap.boltz(directory, *, anchor_chain=None, embeddings=None, distances=None, include_pae=True, n_neighbors=20, seed=42)` | Compare predictions for one input by fitting each model to the first on the selected chain. Defaults to the first protein chain. Requires matching atom IDs. Set `include_pae=False` to omit PAE files from the export. |
+| `viz.add_boltz_predictions(predictions, *, include_pae=True)` | Attach a results directory or ordered rows from `tmap.visualization.read_boltz_predictions` to an existing map. Supply one prediction per point. |
+
+Pass `embeddings=X` for cosine distance or `distances=D` for a precomputed distance matrix. Use one of these options for multiple Boltz inputs. Match the order of the supplied paths, sorted directory entries, FASTA records or rows from `read_boltz_predictions`.
+
+See [structure comparison](visualization_guide.md#compare-protein-structures) for installation and examples.
 
 ## `TMAP`
 
@@ -168,8 +182,8 @@ Interactive map object. You usually get one from `model.to_tmapviz()`. To build 
 | `add_smiles(values, name="SMILES")` | SMILES strings, drawn as 2D structures in tooltips and cards |
 | `add_images(values, name="image", tooltip_size=128)` | One image per point as a `data:image/...;base64,...` URI |
 | `add_protein_ids(values, name="UniProt ID")` | UniProt accessions. Cards load the AlphaFold structure and UniProt metadata on demand |
-| `add_3d_structures(values, *, source="url", fmt="pdb", name="structure")` | PDB or mmCIF structures, either as URLs (`source="url"`) or as file text (`source="text"`) |
-| `add_3d_structure_files(paths, *, copy=True, directory="structures", fmt="pdb", name="structure")` | Local structure files. With `copy=True`, `write_html` and `write_static` copy them into `directory` next to the page |
+| `add_3d_structures(values, *, source="url", fmt="pdb", name="structure", plddt=None)` | PDB or mmCIF structures, either as URLs (`source="url"`) or as file text (`source="text"`) |
+| `add_3d_structure_files(paths, *, copy=True, directory="structures", fmt="pdb", name="structure", plddt=None)` | Local structure files. With `copy=True`, `write_html` and `write_static` copy them into `directory` next to the page |
 
 For `add_color_layout`, `color` is a matplotlib colormap name. Continuous layouts take a gradient colormap (default `viridis`). Categorical layouts take a qualitative one such as `tab10` (the default), `tab20`, `Set1` or `Dark2`, or a list or dict of hex colors. Mixing them up raises an error.
 
@@ -343,7 +357,7 @@ The functions below are also importable from `tmap` directly.
 
 ### Chemistry
 
-Needs RDKit (`pip install "tmap2[chemistry]"`). On master, the helpers run in the current process by default for batches below 1,000 rows. For parallel calls in scripts, guard the entry point with `if __name__ == "__main__":` or pass `n_workers=1`.
+Needs RDKit (`pip install "tmap2[chemistry]"`). The helpers run in the current process by default for batches below 1,000 rows. For parallel calls in scripts, guard the entry point with `if __name__ == "__main__":` or pass `n_workers=1`.
 
 | Function | What it does |
 |----------|---------------|
@@ -373,8 +387,8 @@ props = molecular_properties(smiles, properties=["mw", "logp", "n_rings"])
 | `read_protein_csv(path, id_col="id", seq_col="sequence")` | `(ids, sequences)` from a CSV or TSV file |
 | `read_id_list(path)` | UniProt accessions from a text file, one per line |
 | `read_pdb(path, chain=None)` | Sequence and structural properties from one PDB file |
-| `read_structure(path, chain=None)` | Read a PDB or mmCIF file on master |
-| `read_structure_dir(directory, chain=None)` | Read a directory of PDB and mmCIF files on master |
+| `read_structure(path, chain=None)` | Read a PDB or mmCIF file |
+| `read_structure_dir(directory, chain=None)` | Read a directory of PDB and mmCIF files |
 | `read_pdb_dir(directory, pattern="*.pdb", chain=None)` | `(ids, sequences, properties)` for a folder of PDB files |
 | `sequence_properties(sequences, properties=None, *, n_workers=None)` | Dict of physicochemical properties. Names are in `AVAILABLE_SEQUENCE_PROPERTIES` |
 | `fetch_uniprot(ids, fields=..., chunk_size=50, max_workers=4)` | Annotations from the UniProt REST API |

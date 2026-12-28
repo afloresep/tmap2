@@ -119,7 +119,7 @@ For a full map from these neighbors, call `TMAP().fit(knn_graph=knn)`.
 
 ## What `tree_from_knn_graph()` does
 
-The native backend on master builds a tree in three steps.
+The native backend builds a tree in three steps.
 
 1. Read the neighbor indices and distances as NumPy arrays and combine duplicate edges.
 2. Use Kruskal's algorithm to select the tree edges and keep their weights.

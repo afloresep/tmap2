@@ -1,0 +1,185 @@
+// Absolute differences on the active numeric layout, in its original units.
+const deltaEnabled = document.getElementById('delta-enabled');
+const deltaMin = document.getElementById('delta-min');
+const deltaCount = document.getElementById('delta-count');
+function updateEdgeDeltas() {
+  const column = columns[colorSelect.value];
+  const available = hasEdges && column?.dtype === 'continuous';
+  document.getElementById('edge-deltas').hidden = !available;
+  if (deltaMin.dataset.column !== colorSelect.value) {
+    deltaMin.dataset.column = colorSelect.value;
+    deltaMin.value = '';
+    deltaEnabled.checked = false;
+  }
+  deltaPositions?.buffer.destroy();
+  deltaPositions = null;
+  deltaCount.textContent = '';
+  if (available && deltaEnabled.checked && edgesLoaded && edgesVisible) {
+    const threshold = deltaMin.valueAsNumber;
+    if (!Number.isFinite(threshold) || threshold < 0) {
+      deltaCount.textContent = 'Enter a non-negative difference.';
+    } else {
+      const values = column.values;
+      const points = new Float32Array(nEdges * 4);
+      let k = 0;
+      for (let i = 0; i < nEdges; i++) {
+        const a = edgeSources[i], b = edgeTargets[i];
+        if (filterMask && (!filterMask[a] || !filterMask[b])) continue;
+        const delta = Math.abs(values[a] - values[b]);
+        if (!Number.isFinite(delta) || delta < threshold) continue;
+        points[k++] = x[a]; points[k++] = y[a];
+        points[k++] = x[b]; points[k++] = y[b];
+      }
+      if (k) deltaPositions = { buffer: edgeRegl.buffer(points.subarray(0, k)), count: k / 2 };
+      deltaCount.textContent = (k / 4).toLocaleString() + ' edges highlighted';
+    }
+  }
+  renderEdges();
+}
+deltaEnabled.addEventListener('change', async () => {
+  if (deltaEnabled.checked && !edgesVisible) {
+    try { await loadEdges(); }
+    catch { deltaEnabled.checked = false; deltaCount.textContent = 'Unable to load edges.'; return; }
+    edgesVisible = true;
+    updateEdgesButton();
+  }
+  updateEdgeDeltas();
+  if (deltaEnabled.checked && !deltaMin.value) deltaMin.focus();
+});
+deltaMin.addEventListener('change', () => {
+  if (!deltaEnabled.checked) deltaEnabled.click();
+  else updateEdgeDeltas();
+});
+
+// Share camera, active layout, theme and pin. Never include column values or queries.
+const linkButton = document.getElementById('tb-link');
+linkButton.addEventListener('click', async () => {
+  const [cx, cy] = scatterplot.get('cameraTarget');
+  const params = new URLSearchParams({
+    x: cx.toPrecision(8), y: cy.toPrecision(8), z: scatterplot.get('cameraDistance').toPrecision(8),
+    color: colorSelect.value, theme: isDarkTheme ? 'dark' : 'light',
+    size: document.getElementById('tb-point-size').value,
+  });
+  if (pinnedCards.length) params.set('pin', pinnedCards[currentCardIndex]);
+  if (treeDistanceAnchor >= 0) params.set('anchor', treeDistanceAnchor);
+  const url = new URL(location.href);
+  url.hash = params.toString();
+  history.replaceState(null, '', url);
+  try {
+    await navigator.clipboard.writeText(url.href);
+    const svg = linkButton.innerHTML;
+    linkButton.disabled = true;
+    linkButton.textContent = '✓';
+    setTimeout(() => { linkButton.innerHTML = svg; linkButton.disabled = false; }, 1400);
+  } catch { window.prompt('Copy view link', url.href); }
+});
+
+async function restoreMapView() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (!params.size) return;
+  const theme = params.get('theme');
+  if (theme === 'dark' || theme === 'light') {
+    isDarkTheme = theme === 'dark';
+    applyTheme(isDarkTheme ? darkBg : lightBg);
+  }
+  const size = Number(params.get('size'));
+  if (size >= 0.5 && size <= 8) {
+    const slider = document.getElementById('tb-point-size');
+    slider.value = size;
+    slider.dispatchEvent(new Event('input'));
+  }
+  const color = params.get('color');
+  if (layoutOptions.includes(color) && color !== initialColor) {
+    colorSelect.value = color;
+    await applyColor(color);
+  }
+  const [cx, cy, z] = ['x', 'y', 'z'].map(key => parseFloat(params.get(key)));
+  if ([cx, cy, z].every(Number.isFinite) && z >= 0.000001 && z < 1e6) {
+    await scatterplot.zoomToLocation([cx, cy], z);
+  }
+  const pin = Number(params.get('pin'));
+  if (params.has('pin') && Number.isInteger(pin) && pin >= 0 && pin < n) {
+    await loadInspectorData();
+    openPointInspector(pin);
+  }
+  const anchor = Number(params.get('anchor'));
+  if (color === TREE_DISTANCE_COLUMN && params.has('anchor') && hasEdges &&
+      Number.isInteger(anchor) && anchor >= 0 && anchor < n) {
+    await loadEdges();
+    applyTreeDistanceColor(anchor);
+  }
+}
+
+function drawFigureLegend(ctx, width, top) {
+  const col = columns[colorSelect.value];
+  if (!col) return;
+  const colors = colormaps[col.colormap] || [fallbackPointColor];
+  ctx.fillStyle = isDarkTheme ? '#eee' : '#20242a';
+  ctx.font = '600 15px system-ui';
+  ctx.fillText(legendTitle.textContent, 20, top + 22, width - 40);
+  ctx.font = '13px system-ui';
+  if (col.dtype === 'categorical') {
+    const cols = Math.max(1, Math.floor(width / 190));
+    [...col._sortedMapping.keys()].forEach((label, i) => {
+      const left = 20 + (i % cols) * 190, y = top + 48 + 22 * Math.floor(i / cols);
+      ctx.save();
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.fillRect(left, y - 10, 10, 10);
+      ctx.restore();
+      ctx.fillText(formatValueText(label, colorSelect.value), left + 16, y, 150);
+    });
+  } else {
+    const end = Math.min(width - 20, 380);
+    const gradient = ctx.createLinearGradient(20, 0, end, 0);
+    colors.forEach((value, i) => gradient.addColorStop(i / Math.max(1, colors.length - 1), value));
+    ctx.save();
+    ctx.fillStyle = gradient;
+    ctx.fillRect(20, top + 32, end - 20, 10);
+    ctx.restore();
+    const [low, high] = legendContent.querySelectorAll('.legend-range span');
+    ctx.fillText(low.textContent, 20, top + 61);
+    ctx.fillText(high.textContent, end - ctx.measureText(high.textContent).width, top + 61);
+    if (deltaPositions) {
+      ctx.fillStyle = isDarkTheme ? '#ff784a' : '#d9240f';
+      ctx.fillText('Edges with |Δ| ≥ ' + deltaMin.value, 20, top + 82);
+    }
+  }
+}
+
+const snapshot = document.getElementById('tb-snapshot');
+snapshot.addEventListener('click', async () => {
+  snapshot.disabled = true;
+  try {
+    const image = await scatterplot.export({ scale: Math.max(1, 2 / devicePixelRatio) });
+    const figure = document.createElement('canvas');
+    const scale = image.width / innerWidth;
+    const categories = columns[colorSelect.value]?._sortedMapping?.size || 0;
+    const rows = Math.ceil(categories / Math.max(1, Math.floor(innerWidth / 190)));
+    const footer = !legendTitle.textContent ? 0 : rows ? 40 + rows * 22 : deltaPositions ? 100 : 78;
+    figure.width = image.width;
+    figure.height = image.height + Math.ceil(scale * footer);
+    const ctx = figure.getContext('2d');
+    ctx.putImageData(image, 0, 0);
+    ctx.globalCompositeOperation = 'destination-over';
+    if (edgeCanvas && edgesLoaded) {
+      renderEdges();
+      ctx.drawImage(edgeCanvas, 0, 0, image.width, image.height);
+    }
+    ctx.fillStyle = backgroundToCss(isDarkTheme ? darkBg : lightBg);
+    ctx.fillRect(0, 0, figure.width, figure.height);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.scale(scale, scale);
+    if (footer) drawFigureLegend(ctx, innerWidth, image.height / scale);
+    const blob = await new Promise(resolve => figure.toBlob(resolve, 'image/png'));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'tmap.png';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  } catch (error) {
+    console.error(error);
+    window.alert('Could not export PNG. Try a smaller window.');
+  } finally {
+    snapshot.disabled = false;
+  }
+});

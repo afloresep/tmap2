@@ -1,0 +1,453 @@
+{% if structure_part == 'styles' %}
+    dialog.s3d-analysis {
+      width: min(1100px, 94vw); height: min(840px, 92dvh); margin: auto;
+      border-radius: 12px; border: 1px solid var(--s3d-line);
+      background: var(--s3d-panel); color: var(--s3d-fg); padding: 16px;
+      box-sizing: border-box; font-size: 13px;
+    }
+    .s3d-analysis[open] { display: flex; flex-direction: column; gap: 10px; }
+    .s3d-analysis::backdrop { background: rgba(0,0,0,.48); }
+    .s3d-analysis header, .s3d-chain-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .s3d-analysis header strong { font-size: 15px; margin-right: auto; }
+    .s3d-analysis small { color: var(--s3d-muted); font-size: 12px; line-height: 1.5; }
+    .s3d-analysis select { font: inherit; background: var(--s3d-stage); color: inherit; border: 1px solid var(--s3d-line); padding: 5px; border-radius: 5px; }
+    .s3d-analysis button:disabled { opacity: .5; cursor: default; }
+    .s3d-chain-row label { border-left: 4px solid; padding-left: 7px; }
+    .s3d-analysis .s3d-scope { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .s3d-analysis .s3d-scope[hidden] { display: none; }
+    .s3d-analysis .s3d-scope small { margin-left: auto; }
+    .s3d-aligned { position: relative; flex: 1; min-height: 170px; background: var(--s3d-stage); border-radius: 8px; overflow: hidden; }
+    .s3d-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); grid-auto-rows: minmax(170px,calc((100% - 20px)/3)); gap: 10px; overflow: auto; flex: 1; }
+    .s3d-grid button {
+      display: flex; flex-direction: column; background: var(--s3d-stage); color: inherit;
+      border: 1px solid var(--s3d-line); padding: 9px; font: inherit; text-align: left; border-radius: 8px; cursor: pointer;
+    }
+    .s3d-grid button:hover { border-color: var(--s3d-accent); }
+    .s3d-grid img { width: 100%; min-height: 0; flex: 1; object-fit: contain; }
+    .s3d-grid span, .s3d-grid small { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .s3d-thumbnail { position: absolute; left: -1000px; width: 280px; height: 180px; }
+    @media (max-width: 750px) {
+      .s3d-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+      dialog.s3d-analysis { padding: 10px; }
+    }
+{% else %}
+  // Load the aligner only after an explicit request. Each invocation gets a
+  // fresh Emscripten filesystem, while the worker reuses its module import.
+  function alignmentWorker() {
+    self.onmessage = async ({data}) => {
+      try {
+        const base = 'https://cdn.jsdelivr.net/npm/tmalign-wasm@0.0.6/';
+        const { default: create } = await import(base + 'tmalign-wasm.js');
+        const output = [];
+        const mod = await create({ locateFile: file => base + file, print: line => output.push(line) });
+        mod.FS.writeFile('/a.pdb', data[0]);
+        mod.FS.writeFile('/b.pdb', data[1]);
+        if (mod.callMain(['/a.pdb', '/b.pdb', '-m', '/matrix.txt'])) throw new Error('TM-align failed');
+        const rows = mod.FS.readFile('/matrix.txt', {encoding: 'utf8'}).split('\\n').slice(2,5)
+          .map(line => line.trim().split(/\\s+/).slice(1).map(Number));
+        const scores = output.filter(line => line.startsWith('TM-score=')).map(line => parseFloat(line.split('=')[1]));
+        const stats = output.find(line => line.startsWith('Aligned length=')).match(/[0-9.]+/g).map(Number);
+        if (rows.length !== 3 || rows.some(row => row.length !== 4 || !row.every(Number.isFinite)) ||
+            scores.length !== 2 || stats.length !== 3 || !scores.concat(stats).every(Number.isFinite)) {
+          throw new Error('Unexpected TM-align result');
+        }
+        self.postMessage({ rows, scores, length: stats[0], rmsd: stats[1], identity: stats[2] });
+      } catch (e) { self.postMessage({ error: e.message }); }
+    };
+  }
+
+  // Send only selected C-alpha coordinates to the local worker. Number
+  // consecutively so insertion codes and mmCIF chain names pose no ambiguity.
+  function chainPdb(chain) {
+    return chain.ca.map((a, i) => {
+      const serial = String(i + 1);
+      const xyz = [a.x,a.y,a.z].map(v => v.toFixed(3).padStart(8)).join('');
+      const resn = a.resn === 'MSE' ? 'MET' : a.resn;
+      return 'ATOM  ' + serial.padStart(5) + '  CA  ' + resn + ' A' + serial.padStart(4) + '    ' + xyz + '  1.00  0.00           C';
+    }).join('\\n') + '\\nTER\\nEND\\n';
+  }
+
+  function analysisDialog(title, content) {
+    const el = document.createElement('dialog');
+    el.className = 's3d s3d-analysis';
+    el.setAttribute('aria-label', title);
+    el.innerHTML = '<header><strong></strong><button class="s3d-btn" type="button">Close</button></header>' + content;
+    el.querySelector('strong').textContent = title;
+    el.querySelector('button').onclick = () => el.close();
+    el.addEventListener('keydown', e => e.stopPropagation());
+    document.body.appendChild(el);
+    el.showModal();
+    let worker, cancel;
+    function stop() {
+      if (worker) worker.terminate();
+      worker = null;
+      if (cancel) cancel(new Error('Cancelled'));
+      cancel = null;
+    }
+    el.addEventListener('close', () => { stop(); el.remove(); });
+    function align(mobile, reference) {
+      if (!worker) {
+        const url = URL.createObjectURL(new Blob(['(' + alignmentWorker.toString() + ')()'], {type:'text/javascript'}));
+        try { worker = new Worker(url, {type:'module'}); }
+        finally { URL.revokeObjectURL(url); }
+      }
+      return new Promise((resolve, reject) => {
+        cancel = reject;
+        worker.onerror = () => reject(new Error('Cannot start TM-align worker'));
+        worker.onmessage = ({data}) => {
+          cancel = null;
+          if (data.error) reject(new Error(data.error));
+          else resolve(data);
+        };
+        worker.postMessage([chainPdb(mobile), chainPdb(reference)]);
+      });
+    }
+    return {el, align, stop};
+  }
+
+  async function proteinChains(idx) {
+    const src = await resolve(idx);
+    if (!src) throw new Error('No structure');
+    const [data] = await Promise.all([loadData(src), load3Dmol()]);
+    const model = new $3Dmol.GLModel(0);
+    model.addMolData(data.text, data.format, {doAssembly:false});
+    const chains = new Map();
+    const atoms = model.selectedAtoms({}).filter(a => !a.hetflag || a.resn === 'MSE' || !NON_LIGAND.includes(a.resn));
+    for (const atom of atoms) {
+      if (atom.hetflag && atom.resn !== 'MSE') continue;
+      const id = atom.chain || '';
+      if (!chains.has(id)) chains.set(id, {id, atoms:[], ca:[]});
+      const chain = chains.get(id);
+      chain.atoms.push(atom);
+      if (atom.atom === 'CA' && atom.resn.length === 3) chain.ca.push(atom);
+    }
+    const valid = Array.from(chains.values()).filter(c => c.ca.length >= 6 && c.ca.length <= 9999);
+    if (!valid.length) throw new Error('Requires a protein chain with 6 to 9,999 Cα atoms');
+    return {chains:valid, atoms};
+  }
+
+  function addModel(viewer, atoms, matrix) {
+    const model = viewer.addModel();
+    model.addAtoms(atoms);
+    if (matrix) {
+      for (const a of model.selectedAtoms({})) {
+        const {x, y, z} = a;
+        [a.x, a.y, a.z] = matrix.map(r => r[0] + r[1]*x + r[2]*y + r[3]*z);
+      }
+    }
+    return model;
+  }
+
+  async function superpose(points, candidates) {
+    points = points.slice();
+    const {el, align, stop} = analysisDialog('TM-align · Superposition',
+      '<div class="s3d-chain-row"></div><div role="status">Loading chains…</div>' +
+      '<div class="s3d-scope" hidden><button class="s3d-btn" data-scope="full">Full complexes</button>' +
+      '<button class="s3d-btn" data-scope="anchors">Anchors only</button>' +
+      '<button class="s3d-btn" data-scope="ligands">Focus ligands</button><small></small></div>' +
+      '<div class="s3d-aligned"></div><small>Only the selected chains determine the fit and scores. Each TM-score uses its own chain length. RMSD and identity use aligned residues.</small>');
+    const status = el.querySelector('[role=status]');
+    const row = el.querySelector('.s3d-chain-row');
+    const pane = {canvas:el.querySelector('.s3d-aligned')};
+    el.addEventListener('close', () => disposePane(pane));
+    try {
+      const structures = await Promise.all(points.map(proteinChains));
+      const choices = structures.map(s => s.chains);
+      if (!el.open) return;
+      const colors = [0x368fd6, 0xe88b32];
+      function fillChains(select, i) {
+        select.parentElement.firstChild.textContent = (i ? 'B · Moving · ' : 'A · Fixed · ') +
+          truncatePlainText(getLabel(points[i]), 36) + ' ';
+        select.replaceChildren();
+        for (const c of choices[i]) select.add(new Option('Chain ' + (c.id || '–') + ' · ' + c.ca.length + ' aa', c.id));
+      }
+      const picks = choices.map((_, i) => {
+        const label = document.createElement('label');
+        label.style.borderColor = hex(colors[i]);
+        label.appendChild(document.createTextNode(''));
+        const select = document.createElement('select');
+        label.appendChild(select);
+        fillChains(select,i);
+        row.appendChild(label);
+        return select;
+      });
+      const viewer = pane.viewer = $3Dmol.createViewer(pane.canvas, {backgroundColor:stageColor(), antialias:true});
+      pane.resizeObserver = new ResizeObserver(() => viewer.resize());
+      pane.resizeObserver.observe(pane.canvas);
+      const scope = el.querySelector('.s3d-scope');
+
+      let view = 'full', models = [], anchors = [];
+      function draw() {
+        if (!models.length) return;
+        const hasLigands = structures.some(s => s.atoms.some(a => a.hetflag && a.resn !== 'MSE'));
+        scope.querySelector('[data-scope=ligands]').hidden = !hasLigands;
+        if (!hasLigands && view === 'ligands') view = 'full';
+        scope.hidden = structures.every(s => s.atoms.length === s.chains[0].atoms.length);
+        for (const btn of scope.querySelectorAll('button')) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.scope === view));
+        }
+        const anchorOnly = view === 'anchors';
+        const focus = view === 'ligands';
+        scope.querySelector('small').textContent = anchorOnly ? 'Selected chains only' :
+          (focus ? 'Ligands and surrounding residues' : 'Pale anchors · other chains in solid colour');
+        models.forEach((model, i) => {
+          const color = colors[i];
+          const anchor = {predicate:a => (a.chain || '') === anchors[i].id && (!a.hetflag || a.resn === 'MSE')};
+          model.setStyle({}, {});
+          if (!focus) {
+            if (!anchorOnly) model.setStyle({hetflag:false}, {cartoon:{color}});
+            const pale = !anchorOnly && structures[i].atoms.length > anchors[i].atoms.length;
+            model.setStyle(anchor, {cartoon:{color:pale ? mix(color,stageColor(),0.56) : color}});
+          } else {
+            model.setStyle({hetflag:false, byres:true, within:{distance:5,sel:LIGAND_SEL}},
+              {stick:{radius:0.1, colorfunc:elementColor(mix(color,stageColor(),0.45))}});
+          }
+          if (!anchorOnly) model.setStyle(LIGAND_SEL, {
+            stick:{radius:0.23, colorfunc:elementColor(color)},
+            sphere:{scale:0.28, colorfunc:elementColor(color)}
+          });
+        });
+        if (anchorOnly) viewer.zoomTo({predicate:a => (a.chain || '') === anchors[a.model].id && !a.hetflag});
+        else viewer.zoomTo(focus ? LIGAND_SEL : {});
+        viewer.render();
+        el.dataset.scope = view;
+      }
+      scope.addEventListener('click', event => {
+        if (!event.target.dataset.scope) return;
+        view = event.target.dataset.scope;
+        draw();
+      });
+      let revision = 0;
+      async function update() {
+        const request = ++revision;
+        stop();
+        models = [];
+        viewer.clear();
+        status.textContent = 'Aligning Cα positions…';
+        const [a,b] = choices.map((chains, i) => chains[picks[i].selectedIndex]);
+        try {
+          const fit = await align(b, a);
+          if (!el.open || request !== revision) return;
+          // Apply the one rigid transform from the chosen C-alpha pairs
+          // to every moving atom, preserving all relative positions.
+          anchors = [a,b];
+          models = structures.map((s,i) => addModel(viewer, s.atoms, i ? fit.rows : null));
+          draw();
+          status.textContent = 'TM-score ' + fit.scores[1].toFixed(3) + ' / ' + fit.scores[0].toFixed(3) +
+            '  ·  RMSD ' + fit.rmsd.toFixed(2) + ' Å  ·  ' + fit.length + ' residues aligned  ·  ' +
+            (fit.identity * 100).toFixed(1) + '% sequence identity';
+        } catch (err) {
+          if (request === revision) status.textContent = 'Alignment unavailable. ' + err.message;
+        }
+      }
+      // A and its chosen chain stay fixed. Keep the gallery's selection order,
+      // or use other samples of this input, then direct neighbors on the map.
+      let source = 'selection';
+      if (!candidates || candidates.length < 3) {
+        {% if has_boltz %}
+        const name = columns['Boltz model']?.values[points[0]];
+        candidates = name && boltzGroups?.get(name.slice(0, name.lastIndexOf(' · model ')));
+        source = 'models';
+        {% endif %}
+        if (!candidates || candidates.length < 3 || !candidates.includes(points[1])) {
+          candidates = connectedNeighbors(points[0]).map(item => item.idx);
+          source = 'neighbors';
+        }
+      }
+      const partners = candidates.filter(i => i !== points[0] && (!filterMask || filterMask[i]));
+      if (!partners.includes(points[1])) partners.unshift(points[1]);
+      if (partners.length > 1) {
+        const nav = document.createElement('span');
+        nav.className = 's3d-walk';
+        nav.innerHTML = '<button class="s3d-btn" data-step="-1" aria-label="Previous B">←</button>' +
+          '<span></span><button class="s3d-btn" data-step="1" aria-label="Next B">→</button>';
+        el.querySelector('header').lastElementChild.before(nav);
+        let index = partners.indexOf(points[1]);
+        function showStep() {
+          nav.querySelector('span').textContent = 'B · ' + source + ' ' + (index+1) + '/' + partners.length;
+        }
+        showStep();
+        async function move(delta) {
+          const request = ++revision;
+          stop();
+          index = (index + delta + partners.length) % partners.length;
+          showStep();
+          const idx = partners[index];
+          const chainId = picks[1].value;
+          picks.forEach(p => p.disabled = true);
+          models = [];
+          viewer.clear();
+          scope.hidden = true;
+          status.textContent = 'Loading ' + getLabel(idx) + '…';
+          try {
+            const entry = await proteinChains(idx);
+            if (!el.open || request !== revision) return;
+            structures[1] = entry;
+            choices[1] = entry.chains;
+            points[1] = idx;
+            fillChains(picks[1], 1);
+            if (entry.chains.some(c => c.id === chainId)) picks[1].value = chainId;
+            picks.forEach(p => p.disabled = false);
+            update();
+          } catch (err) {
+            if (request === revision) status.textContent = getLabel(idx) + ' unavailable. Choose another model.';
+          }
+        }
+        nav.onclick = e => { if (e.target.dataset.step) move(Number(e.target.dataset.step)); };
+        el.addEventListener('keydown', e => {
+          if (e.target.tagName === 'SELECT' || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+          e.preventDefault();
+          move(e.key === 'ArrowLeft' ? -1 : 1);
+        });
+      }
+      picks.forEach(pick => pick.onchange = update);
+      update();
+    } catch (err) { status.textContent = 'Cannot show these chains. ' + err.message; }
+  }
+
+  // One off-screen viewer renders the current page sequentially. Cards hold
+  // images only, so WebGL contexts do not grow with the size of a selection.
+  async function gallery(indices, anchor, compareFirst = false) {
+    const branch = anchor !== undefined;
+    const {el, align, stop} = analysisDialog((branch ? 'Branch' : 'Selection') + ' · ' + indices.length.toLocaleString() + (indices.length === 1 ? ' point' : ' points'),
+      '<small role="status">Loading reference…</small><div class="s3d-grid"></div><div class="s3d-thumbnail"></div>');
+    const status = el.querySelector('[role=status]');
+    const grid = el.querySelector('.s3d-grid');
+    const head = el.querySelector('header');
+    const pane = {canvas: el.querySelector('.s3d-thumbnail')};
+    el.addEventListener('close', () => disposePane(pane));
+    if (!indices.length) { status.textContent = 'No points match the current filters.'; return; }
+    try {
+      await loadInspectorData();
+      let ref = anchor, reference;
+      // Sparse maps may have points without coordinates. Look only on the
+      // first page for a reference, never fetch the entire selection.
+      for (const candidate of branch ? [anchor] : indices.slice(0, 12)) {
+        if (!el.open) return;
+        try {
+          [reference] = (await proteinChains(candidate)).chains;
+          ref = candidate;
+          break;
+        } catch (err) {
+          if (branch) throw err;
+        }
+      }
+      if (!reference) throw new Error('No protein structures on the first page.');
+      const items = branch ? [anchor, ...indices] : indices;
+      if (!el.open) return;
+      const viewer = pane.viewer = $3Dmol.createViewer(pane.canvas, {backgroundColor:stageColor(), antialias:true});
+      const col = columns[colorSelect.value];
+      const categories = col?.dtype === 'categorical' ? col.values : null;
+      let summary = '';
+      if (categories) {
+        const counts = new Map();
+        for (const i of indices) counts.set(categories[i], (counts.get(categories[i]) || 0) + 1);
+        const [top, count] = Array.from(counts).sort((a,b) => b[1] - a[1])[0];
+        summary = top + ' (' + count + '/' + indices.length + ') · ';
+      } else if (col) {
+        let sum = 0, count = 0;
+        for (const i of indices) if (Number.isFinite(col.values[i])) { sum += col.values[i]; count++; }
+        if (count) summary = 'Mean ' + getColumnDisplayName(colorSelect.value) + ' ' + formatValueText(sum/count) + ' · ';
+      }
+      let picked = [];
+      const controls = pairBar(setPair, () => items);
+      status.before(controls.bar);
+      function setPair(nextPair) {
+        picked = nextPair;
+        controls.render(picked);
+        for (const tile of grid.children) {
+          const i = picked.indexOf(Number(tile.dataset.idx));
+          if (i < 0) delete tile.dataset.slot;
+          else tile.dataset.slot = i === 0 ? 'A' : 'B';
+          tile.setAttribute('aria-pressed', String(i >= 0));
+        }
+        const target = picked[0] ?? ref;
+        if (target !== preview) renderTiles(target);
+      }
+      el.addEventListener('keydown', event => {
+        if (event.key.startsWith('Arrow') && event.target.closest('.s3d-grid')) {
+          const width = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+          const step = {ArrowUp:-width, ArrowDown:width, ArrowLeft:-1, ArrowRight:1}[event.key];
+          const idx = Array.from(grid.children).indexOf(event.target.closest('button'));
+          grid.children[idx + step]?.focus();
+          event.preventDefault();
+        }
+        if (event.key === 'Enter' && picked.length === 2 && event.target.closest('.s3d-grid')) {
+          event.preventDefault();
+          controls.align();
+        }
+      });
+      const prev = document.createElement('button'), next = document.createElement('button');
+      const counter = document.createElement('span');
+      prev.textContent = 'Previous';
+      next.textContent = 'Next';
+      prev.className = next.className = 's3d-btn';
+      head.lastElementChild.before(prev, counter, next);
+      let revision = 0, preview = ref;
+      const size = 12;
+      function showPage(start) {
+        prev.disabled = start === 0;
+        next.disabled = start + size >= items.length;
+        prev.onclick = () => showPage(start - size);
+        next.onclick = () => showPage(start + size);
+        counter.textContent = 'Page ' + (1 + start / size) + ' of ' + Math.ceil(items.length / size);
+        grid.replaceChildren();
+        grid.scrollTop = 0;
+        for (const idx of items.slice(start, start + size)) {
+          const tile = document.createElement('button');
+          tile.innerHTML = '<span></span><img alt=""><small>Loading…</small>';
+          tile.dataset.idx = String(idx);
+          tile.firstChild.textContent = getLabel(idx) + (categories ? ' · ' + categories[idx] : '');
+          tile.disabled = true;
+          tile.onclick = () => {
+            tile.focus({preventScroll:true});
+            if (picked.includes(idx)) setPair(picked.filter(i => i !== idx));
+            else setPair(picked.length ? [picked[0],idx] : [idx]);
+          };
+          grid.appendChild(tile);
+        }
+        setPair(picked);
+        renderTiles(preview);
+      }
+      async function renderTiles(target) {
+        preview = target;
+        const request = ++revision;
+        stop();
+        status.textContent = summary + 'First-chain TM-scores relative to ' + getLabel(target) +
+          (picked.length ? ' (A).' : '. Pick any two cards to compare.');
+        for (const tile of grid.children) tile.lastChild.textContent = 'Loading…';
+        try {
+          const fixed = target === ref ? reference : (await proteinChains(target)).chains[0];
+          for (const tile of grid.children) {
+            if (!el.open || revision !== request) return;
+            const idx = Number(tile.dataset.idx);
+            try {
+              const chain = idx === target ? fixed : (await proteinChains(idx)).chains[0];
+              if (!el.open || revision !== request) return;
+              const fit = idx === target ? null : await align(chain, fixed);
+              if (!el.open || revision !== request) return;
+              viewer.clear();
+              const model = addModel(viewer, chain.atoms, fit?.rows);
+              model.setStyle({}, {cartoon:{color:idx === target && picked.length ? 0x368fd6 : 0x529ca7}});
+              viewer.zoomTo();
+              viewer.render();
+              tile.querySelector('img').src = viewer.pngURI();
+              tile.lastChild.textContent = fit ? 'TM-score ' + fit.scores[1].toFixed(3) + ' · ' + fit.length + ' aa aligned' :
+                (picked.length ? 'Fixed · A' : 'Preview reference');
+              tile.disabled = false;
+            } catch (err) {
+              if (revision !== request) return;
+              tile.lastChild.textContent = 'Unavailable';
+              tile.title = err.message;
+              tile.disabled = true;
+            }
+          }
+        } catch (err) {
+          if (revision === request) status.textContent = 'Reference unavailable. ' + err.message;
+        }
+      }
+      if (compareFirst) picked = [ref];
+      showPage(0);
+    } catch (err) { status.textContent = 'Cannot load reference. ' + err.message; }
+  }
+{% endif %}

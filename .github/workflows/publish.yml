@@ -38,9 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
+        os: [ubuntu-latest, macos-15, windows-latest]
         # ubuntu-latest  = Linux x86_64
-        # macos-14       = macOS arm64 (Apple Silicon)
+        # macos-15       = macOS arm64 (Apple Silicon)
         # windows-latest = Windows x86_64 (MSVC)
 
     steps:
@@ -81,7 +81,7 @@ jobs:
             python -c "from tmap.layout import layout_from_edge_list; x, y, s, t = layout_from_edge_list(3, [(0, 1, 1.0), (1, 2, 1.0)]); assert len(x) == 3 and len(s) == 2" &&
             python -c "import glob, os, re, subprocess, tmap.layout; p = glob.glob(os.path.join(os.path.dirname(tmap.layout.__file__), '_tmap_ogdf*.so'))[0]; d = subprocess.check_output(['objdump', '-d', p], text=True); assert not re.search(r'^\\s*[0-9a-f]+:\\s+62(?:\\s|$)', d, re.MULTILINE | re.IGNORECASE), f'AVX-512 instruction found in {p}'"
 
-          # macOS arm64 only on macos-14 runner
+          # macOS arm64 only on macos-15 runner
           CIBW_ARCHS_MACOS: "native"
           CIBW_ARCHS_LINUX: "x86_64"
           CIBW_ARCHS_WINDOWS: "AMD64"

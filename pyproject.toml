@@ -7,7 +7,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "tmap2"
-version = "0.3.1"
+version = "0.4.0"
 description = "Tree-based visualization for high-dimensional data"
 readme = "README.md"
 license = {text = "MIT"}
@@ -49,6 +49,7 @@ notebook = ["jupyter-scatter>=0.22.2"]
 chemistry = ["rdkit>=2023.3"]
 singlecell = ["anndata>=0.10"]
 proteins = ["biopython>=1.80"]
+esm = ["torch>=2.2", "transformers>=4.50,<5"]
 all = [
     "pyarrow>=14",
     "jupyter-scatter>=0.22.2",

@@ -1277,6 +1277,13 @@ class TestConfigureColumn:
 class TestHtmlInteractionShell:
     """Tests for the responsive, accessible visualization controls."""
 
+    def test_plain_map_needs_no_external_scripts(self, viz_with_data):
+        viz, data = viz_with_data
+        viz.add_color_layout("value", data["continuous"])
+        html = viz.to_html()
+        assert "DecompressionStream('gzip')" in html
+        assert not re.search(r"<script\b[^>]*\bsrc=", html)
+
     def test_contains_responsive_and_keyboard_controls(self, viz_with_data):
         viz, data = viz_with_data
         viz.add_color_layout("value", data["continuous"])
@@ -1358,6 +1365,9 @@ class TestHtmlInteractionShell:
         assert "function renderTreeExplorer" in html
         assert 'class="neighborhood-section"' in html
         assert "connected neighbors" in html
+        assert "2D map length" in html
+        assert "edgeSimilarity" not in html
+        assert "tmalign-wasm" not in html
         assert "Side-by-side comparison" in html
         assert "IntersectionObserver" in html
 
@@ -1483,8 +1493,59 @@ class TestConfigureCard:
         assert meta["card"]["titleColumn"] == "name"
 
 
+class TestBoltz:
+    def test_model_order_confidence_and_lazy_pae(self, tmp_path):
+        from tmap.visualization import read_boltz_predictions
+
+        folder = tmp_path / "predictions" / "sample"
+        folder.mkdir(parents=True)
+        for i in (10, 2):
+            stem = f"sample_model_{i}"
+            (folder / f"{stem}.cif").write_text("data_sample")
+            (folder / f"confidence_{stem}.json").write_text(
+                json.dumps({"confidence_score": i / 10, "chains_ptm": {"0": 0.81}})
+            )
+        pae = np.array([[0, 1], [3, 0]], dtype=np.float32)
+        np.savez(folder / "pae_sample_model_2.npz", pae=pae)
+        rows = read_boltz_predictions(tmp_path)
+        assert [row.index for row in rows] == [2, 10]
+        assert [row.score("confidence_score") for row in rows] == [0.2, 1.0]
+        viz = TmapViz()
+        viz.set_points([0, 1], [0, 1])
+        viz.add_boltz_predictions(rows[::-1])
+        assert viz._columns["Confidence"].values == [1.0, 0.2]
+        assert "boltzReport" in viz.to_html()
+        out = viz.write_static(tmp_path / "viewer")
+        meta = json.loads((out / "metadata.json").read_text())
+        assert meta["structures3dPlddt"] is True
+        assert "Confidence" in meta["filters"]
+        matrix = out / "structures" / "sample_model_2.cif.pae.gz"
+        assert gzip.decompress(matrix.read_bytes()) == pae.astype("<f4").tobytes()
+        assert not (out / "structures" / "sample_model_10.cif.pae.gz").exists()
+
+    def test_missing_confidence_and_optional_matrix(self, tmp_path):
+        (tmp_path / "example_model_0.pdb").write_text("HEADER example")
+        np.savez(tmp_path / "pae_example_model_0.npz", pae=np.zeros((2, 2)))
+        viz = TmapViz()
+        viz.set_points([0], [0])
+        viz.add_boltz_predictions(tmp_path, include_pae=False)
+        out = viz.write_html(tmp_path / "demo.html")
+        assert "boltzReport" in out.read_text()
+        assert "Confidence" not in viz._columns
+        assert not list((tmp_path / "structures").glob("*.pae.gz"))
+
+
 class Test3DStructures:
     """Tests for local 3D structure metadata and sidecar handling."""
+
+    def test_explicit_plddt_in_both_outputs(self, viz_with_data, tmp_path):
+        viz, data = viz_with_data
+        viz.add_3d_structure_files(
+            ["prediction.cif"] * len(data["continuous"]), copy=False, plddt=True
+        )
+        assert '"structures3dPlddt":true' in viz.to_html()
+        out = viz.write_static(tmp_path / "out")
+        assert json.loads((out / "metadata.json").read_text())["structures3dPlddt"] is True
 
     def test_add_3d_structures_defaults_to_url(self):
         viz = TmapViz()
@@ -1517,6 +1578,13 @@ class Test3DStructures:
         out = viz.write_static(tmp_path / "out")
         index_html = (out / "index.html").read_text()
         assert "Protein template" in index_html
+        for page in (html, index_html):
+            assert 'data-s3d-action="align"' in page
+            assert 'data-s3d-action="pick"' in page
+            assert 'data-pair="swap"' in page
+            assert 'data-pair="side"' in page
+            assert 'id="structure-gallery"' in page
+            assert "function alignmentWorker" in page
 
     def test_add_3d_structure_files_copies_sidecars(self, tmp_path):
         src_dir = tmp_path / "input"

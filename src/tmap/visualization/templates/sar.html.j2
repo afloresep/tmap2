@@ -1,0 +1,350 @@
+{% macro styles() %}
+    #canvas.lasso-mode { cursor: crosshair; }
+    #panel-search .panel-body { overflow-y: auto; }
+    #panel-search #search-result-list { min-height: 76px; }
+    #search-select { margin-top: 6px; }
+    #export-panel :focus-visible { outline: 2px solid #4a9eff; outline-offset: 1px; }
+    #export-panel .export-columns label { min-width: 0; }
+    #sar-order { font: inherit; color: inherit; background: transparent; border: 1px solid #888; border-radius: 4px; padding: 4px; }
+    #sar-order option { color: CanvasText; background: Canvas; }
+    #export-panel {
+      width: min(440px, calc(100vw - var(--tool-panel-width, 0px) - 24px));
+      max-height: calc(100svh - 96px);
+      bottom: 80px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      font-variant-numeric: tabular-nums;
+      color-scheme: dark;
+      background: #15171c;
+    }
+    #export-panel .export-actions { flex-wrap: wrap; }
+    #export-panel .export-columns { max-height: 100px; overflow: auto; overflow-wrap: anywhere; }
+    #export-panel button:disabled { opacity: 0.5; cursor: default; }
+    #export-panel .export-close { color: inherit; width: 24px; height: 24px; }
+    #export-panel .export-btn:not(.secondary), #search-btn { background: #1467bf; }
+    #export-panel .export-btn:not(.secondary):hover, #search-btn:hover { background: #115697; }
+    #export-status:not(:empty), #selection-stats:not(:empty) { display: block; margin: 8px 0; line-height: 1.5; }
+    #selection-property {
+      max-width: 100%; padding: 5px; border-radius: 4px;
+      font: inherit; color: inherit; border: 1px solid #555; background: #222;
+    }
+    #sar-gallery { margin: 10px 0; }
+    #sar-order { max-width: 48%; font: inherit; padding: 4px; border-radius: 4px; }
+    #selection-stats { font-variant-numeric: tabular-nums; }
+    #sar-grid .sar-item strong { font-weight: 600; }
+    #sar-grid .sar-item span:not(.sar-drawing) { margin-bottom: 3px; opacity: .82; }
+    #sar-gallery summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
+    .sar-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    #sar-range { margin-right: auto; }
+    #sar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); gap: 6px; }
+    .sar-item {
+      min-width: 0; padding: 4px; font: inherit; cursor: pointer; color: inherit;
+      background: transparent; border-radius: 6px; border: 1px solid transparent;
+    }
+    .sar-item:hover, .sar-item:focus-visible { border-color: #4a9eff; }
+    .sar-item span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .sar-item .sar-drawing {
+      display: grid; place-items: center; height: 100px; margin-bottom: 4px;
+      background: #fff; color: #555; border-radius: 4px; font-size: 11px;
+    }
+    .sar-drawing svg { width: 100%; height: 100px; }
+    #panel-search .partial-match[hidden] { display: none; }
+    #search-progress { width: 100%; accent-color: #4a9eff; }
+    [data-theme="light"] #export-panel {
+      color-scheme: light; color: #1d1d1f; background: #fff;
+      border-color: #ddd; box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+    }
+    [data-theme="light"] #export-panel .export-columns,
+    [data-theme="light"] #selection-property,
+    [data-theme="light"] #export-panel .secondary,
+    [data-theme="light"] #panel-search .search-btn.clear {
+      color: #333; background: #f5f5f7; border-color: #ddd;
+    }
+    [data-theme="light"] #export-panel .secondary:hover { background: #e5e5ea; }
+    @media (max-width: 640px) {
+      #export-panel { width: auto; max-height: 60svh; bottom: calc(70px + env(safe-area-inset-bottom)); }
+    }
+{% endmacro %}
+
+{% macro selection() %}
+    <select id="selection-property" aria-label="Selection property" hidden></select>
+    <output id="selection-stats"></output>
+    <details id="sar-gallery" hidden>
+      <summary>2D structures</summary>
+      <div class="sar-controls">
+        <span id="sar-range" aria-live="polite"></span>
+        <select id="sar-order" aria-label="Order structures" hidden>
+          <option value="original">Selection order</option>
+          <option value="desc">Highest first</option>
+          <option value="asc">Lowest first</option>
+        </select>
+        <button type="button" class="export-btn secondary" id="sar-prev" aria-label="Previous structures">&larr;</button>
+        <button type="button" class="export-btn secondary" id="sar-next" aria-label="Next structures">&rarr;</button>
+      </div>
+      <div id="sar-grid"></div>
+    </details>
+    <div id="export-status" role="status"></div>
+{% endmacro %}
+
+{% macro runtime() %}
+const hasSmiles = Boolean(metadata.smilesColumn && columnMeta[metadata.smilesColumn]);
+const propertySelect = document.getElementById('selection-property');
+const selectionStats = document.getElementById('selection-stats');
+const gallery = document.getElementById('sar-gallery');
+const galleryGrid = document.getElementById('sar-grid');
+const galleryOrder = document.getElementById('sar-order');
+const galleryPrev = document.getElementById('sar-prev');
+const galleryNext = document.getElementById('sar-next');
+const pageSize = 6;
+const propertyMeans = new Map();
+const galleryLabel = labelOptions.find(key => key !== metadata.smilesColumn && columnMeta[key]?.dtype === 'string');
+let galleryOffset = 0;
+let galleryIndices = [];
+let propertyRequest = 0;
+
+for (const name of columnNames) {
+  if (columnMeta[name].dtype === 'float32') {
+    propertySelect.add(new Option(getColumnDisplayName(name), name));
+  }
+}
+propertySelect.hidden = !propertySelect.length;
+gallery.hidden = !hasSmiles;
+
+async function summarizeSelection() {
+  const request = ++propertyRequest;
+  const name = propertySelect.value;
+  selectionStats.textContent = '';
+  galleryGrid.replaceChildren();
+  galleryOffset = 0;
+  galleryPrev.disabled = galleryNext.disabled = true;
+  document.getElementById('sar-range').textContent = '';
+  galleryIndices = selectedIndices;
+  if (!selectedIndices.length) return;
+  if (name) {
+    selectionStats.textContent = 'Loading property…';
+    const col = await fetchColumn(name).catch(() => null);
+    if (request !== propertyRequest) return;
+    if (!col) {
+      selectionStats.textContent = 'Could not load this property. Try another column.';
+    } else {
+      const values = col.values;
+      let sum = 0;
+      if (!propertyMeans.has(name)) {
+        let sumAll = 0, countAll = 0;
+        for (const value of values) {
+          if (Number.isFinite(value)) { sumAll += value; countAll++; }
+        }
+        propertyMeans.set(name, sumAll / countAll);
+      }
+      const valid = [];
+      for (const i of selectedIndices) {
+        if (!Number.isFinite(values[i])) continue;
+        sum += values[i];
+        valid.push(i);
+      }
+      valid.sort((a, b) => values[a] - values[b]);
+      const count = valid.length;
+      const fmt = v => formatValueText(v, name);
+      const middle = Math.floor(count / 2);
+      const median = count && (values[valid[middle]] + values[valid[Math.floor((count - 1) / 2)]]) / 2;
+      selectionStats.textContent = count
+        ? 'Mean ' + fmt(sum / count) + ' (map ' + fmt(propertyMeans.get(name)) + ') · Median ' + fmt(median) +
+          ' · Range ' + fmt(values[valid[0]]) + ' to ' + fmt(values[valid[count - 1]])
+        : 'No numeric values';
+      if (count < selectedIndices.length) {
+        selectionStats.textContent += ' · ' + (selectedIndices.length - count).toLocaleString() + ' missing';
+      }
+      if (galleryOrder.value !== 'original') {
+        if (galleryOrder.value === 'desc') valid.reverse();
+        galleryIndices = valid.concat(selectedIndices.filter(i => !Number.isFinite(values[i])));
+      }
+    }
+  }
+  galleryOrder.hidden = !columns[name];
+  renderGalleryPage();
+}
+
+function renderGalleryPage() {
+  galleryGrid.replaceChildren();
+  if (!gallery.open || !hasSmiles || !galleryIndices.length) return;
+  if (!columns[metadata.smilesColumn]) {
+    galleryGrid.textContent = 'Loading structures…';
+    fetchColumn(metadata.smilesColumn).then(col => {
+      if (col) renderGalleryPage();
+      else galleryGrid.textContent = 'Structures unavailable';
+    }).catch(() => { galleryGrid.textContent = 'Structures unavailable'; });
+    return;
+  }
+  const end = Math.min(galleryOffset + pageSize, galleryIndices.length);
+  document.getElementById('sar-range').textContent = (galleryOffset + 1).toLocaleString() +
+    '–' + end.toLocaleString() + ' of ' + galleryIndices.length.toLocaleString();
+  galleryPrev.disabled = galleryOffset === 0;
+  galleryNext.disabled = end === galleryIndices.length;
+  const name = propertySelect.value;
+  if (galleryLabel && !columns[galleryLabel]) {
+    fetchColumn(galleryLabel).then(col => {
+      if (col && gallery.open && galleryGrid.childElementCount) {
+        for (const item of galleryGrid.children) {
+          const title = col.values[item.dataset.idx];
+          if (!title) continue;
+          item.children[1].textContent = title;
+          item.title = 'Zoom to ' + title;
+        }
+      }
+    }).catch(() => {}); // Keep point numbers when the label is unavailable.
+  }
+  for (const idx of galleryIndices.slice(galleryOffset, end)) {
+    const smiles = columns[metadata.smilesColumn]?.values[idx];
+    const title = columns[galleryLabel]?.values[idx] || 'Point ' + (idx + 1).toLocaleString();
+    const value = columns[name]?.values[idx];
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'sar-item';
+    item.dataset.idx = idx;
+    item.title = 'Zoom to ' + title;
+    item.innerHTML = '<span class="sar-drawing"></span><span>' + escapeHtml(title) + '</span>' +
+      (name ? '<strong>' + (Number.isFinite(value) ? formatValue(value, name) : 'Missing') + '</strong>' : '');
+    item.addEventListener('click', () => {
+      scatterplot.zoomToLocation([x[idx], y[idx]], 0.08, cameraTransition).catch(() => {});
+    });
+    galleryGrid.append(item);
+    const box = item.firstElementChild;
+    box.textContent = smiles ? 'Drawing…' : 'No SMILES';
+    if (!smiles) continue;
+    // Draw only this page. Discard callbacks if the page changed.
+    requestAnimationFrame(() => {
+      if (!item.isConnected || !gallery.open) return;
+      const id = 'sar-svg-' + idx;
+      box.innerHTML = '<svg id="' + id + '" aria-hidden="true"></svg>';
+      try {
+        const drawer = new window.SmiDrawer({ width: 140, height: 100, padding: 4, bondThickness: 1.65, compactDrawing: true });
+        drawer.draw(smiles, '#' + id, 'light');
+        if (!box.firstChild.childElementCount) box.textContent = 'Drawing unavailable';
+      } catch {
+        box.textContent = 'Drawing unavailable';
+      }
+    });
+  }
+}
+propertySelect.addEventListener('change', summarizeSelection);
+galleryOrder.addEventListener('change', summarizeSelection);
+gallery.addEventListener('toggle', renderGalleryPage);
+galleryPrev.onclick = () => { galleryOffset -= pageSize; renderGalleryPage(); };
+galleryNext.onclick = () => { galleryOffset += pageSize; renderGalleryPage(); };
+
+const lassoButton = document.getElementById('tb-lasso');
+function setLasso(enabled) {
+  lassoButton.setAttribute('aria-pressed', String(enabled));
+  lassoButton.classList.toggle('active', enabled);
+  canvas.classList.toggle('lasso-mode', enabled);
+  scatterplot.set({ mouseMode: enabled ? 'lasso' : 'panZoom' });
+}
+lassoButton.onclick = () => setLasso(!lassoButton.classList.contains('active'));
+let lassoInProgress = false;
+scatterplot.subscribe('lassoStart', () => {
+  lassoInProgress = true;
+  if (Structure3D.picking?.()) Structure3D.setPicks([], false);
+  if (smartsWorker) searchResults.textContent = 'Search cancelled';
+  cancelPendingSearch();
+  if (treeFocusMode !== 'off') setTreeFocus('off', -1);
+});
+scatterplot.subscribe('lassoEnd', () => {
+  lassoInProgress = false;
+  setLasso(false);
+});
+
+// The worker owns the WASM heap. Termination also interrupts long individual matches.
+async function smartsWorkerMain() {
+  const base = 'https://cdn.jsdelivr.net/npm/@rdkit/rdkit@2025.3.4-1.0.0/dist/';
+  try {
+    importScripts(base + 'RDKit_minimal.js');
+    const rdkit = await self.initRDKitModule({ locateFile: file => base + file });
+    self.onmessage = ({ data }) => {
+      const { query, smiles, indices } = data;
+      const pattern = rdkit.get_qmol(query);
+      if (!pattern) return postMessage({ error: 'Invalid SMARTS. Check the query and retry.' });
+      const matches = [];
+      let skipped = 0;
+      try {
+        const total = indices ? indices.length : smiles.length;
+        for (let i = 0; i < total; i++) {
+          const idx = indices ? indices[i] : i;
+          let mol;
+          try {
+            mol = smiles[idx] && rdkit.get_mol(smiles[idx]);
+            if (!mol) skipped++;
+            else if (JSON.parse(mol.get_substruct_match(pattern)).atoms?.length) matches.push(idx);
+          } catch {
+            skipped++;
+          } finally {
+            if (mol) mol.delete();
+          }
+          if ((i + 1) % 100 === 0) postMessage({ done: i + 1, total });
+        }
+        postMessage({ matches, skipped });
+      } finally {
+        pattern.delete();
+      }
+    };
+    postMessage({ ready: true });
+  } catch {
+    postMessage({ error: 'Could not load RDKit.js. Check your connection and retry.' });
+  }
+}
+
+let smartsWorker = null;
+const searchProgress = document.getElementById('search-progress');
+function isSmartsSearch() {
+  return searchColumn.selectedOptions[0]?.dataset.smarts === 'true';
+}
+function cancelPendingSearch() {
+  searchRequestId++;
+  clearTimeout(searchDebounceTimer);
+  smartsWorker?.terminate();
+  smartsWorker = null;
+  searchProgress.hidden = true;
+  searchBtn.textContent = 'Search';
+}
+function searchSmarts(query, smiles) {
+  const indices = filteredIndices;
+  searchBtn.textContent = 'Cancel';
+  searchProgress.hidden = false;
+  searchProgress.removeAttribute('value');
+  searchResults.textContent = 'Loading RDKit.js…';
+  const source = new Blob(['(' + smartsWorkerMain.toString() + ')()'], { type: 'text/javascript' });
+  const url = URL.createObjectURL(source);
+  const request = searchRequestId;
+  const failed = () => {
+    if (request !== searchRequestId) return;
+    cancelPendingSearch();
+    resetSearchResults('SMARTS search unavailable. Check browser settings and retry.', false);
+  };
+  try {
+    smartsWorker = new Worker(url);
+  } catch {
+    failed();
+    return;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  smartsWorker.onerror = failed;
+  smartsWorker.onmessage = ({ data }) => {
+    if (request !== searchRequestId) return;
+    if (indices !== filteredIndices) {
+      cancelPendingSearch();
+      resetSearchResults('Filters changed. Search again.', false);
+    } else if (data.ready) {
+      searchResults.textContent = 'Searching structures…';
+      smartsWorker.postMessage({ query, smiles, indices });
+    } else if (data.done) {
+      searchProgress.max = data.total;
+      searchProgress.value = data.done;
+      searchResults.textContent = data.done.toLocaleString() + ' of ' + data.total.toLocaleString();
+    } else {
+      cancelPendingSearch();
+      if (data.error) resetSearchResults(data.error, false);
+      else showSearchMatches(data.matches, false, data.skipped);
+    }
+  };
+}
+{% endmacro %}

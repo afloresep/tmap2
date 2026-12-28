@@ -111,7 +111,7 @@ LSH is approximate. Checking more candidates (`k * kc`) makes it more likely tha
 
 A minimum spanning tree connects all points in a connected graph with the smallest possible sum of edge weights.
 
-On master, the C++ backend combines duplicate edges, runs Kruskal's algorithm and passes only the selected tree edges to OGDF for layout.
+The C++ backend combines duplicate edges, runs Kruskal's algorithm and passes only the selected tree edges to OGDF for layout.
 
 ```
 k-NN Graph (many edges)  →  MST (n-1 edges)  →  Tree Structure

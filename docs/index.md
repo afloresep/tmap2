@@ -6,7 +6,7 @@ TMAP2 draws one point per row. It connects points using distances in the origina
 
 - [Make your first map](../README.md#make-your-first-map) and open it in a browser.
 - [Map molecules](molecule_tutorial.md) from the [example CSV](../examples/cluster_65053.csv) with RDKit.
-- [Explore protein structures](../notebooks/13_local_protein_structures.ipynb) using local PDB files.
+- [Compare protein structures and Boltz predictions](visualization_guide.md#compare-protein-structures) from local files.
 - [Explore a map](visualization_guide.md) with colors, filters, labels and pinned cards.
 - [Look up a function](api_reference.md) or [browse the example scripts](../examples/README.md).
 
@@ -26,7 +26,7 @@ model.to_html("map.html")
 
 Open `map.html` in a browser. For a larger dataset, replace `X` with your own rows and choose a metric below. Keep `n_neighbors` smaller than the number of rows.
 
-The [map builders](api_reference.md#map-builders) on master also accept files directly. The [fitted model notebook](../notebooks/04_working_with_a_fitted_model.ipynb) covers new points, paths, saving and loading.
+The [map builders](api_reference.md#map-builders) also accept files directly. The [fitted model notebook](../notebooks/04_working_with_a_fitted_model.ipynb) covers new points, paths, saving and loading.
 
 ## Choose a metric
 
